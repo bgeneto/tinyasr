@@ -238,7 +238,11 @@ A shortened, invented response:
   and if the estimate is outside the limits, diarization runs a second time, which takes correspondingly longer.
 - With `stream=true`, the events are one `transcript.text.segment` per segment, then `transcript.text.done`; there are
   no `transcript.text.delta` events.
-- No response bytes arrive until diarization ends, streaming included. Give clients and proxies long timeouts.
+- Without streaming, no response bytes arrive until diarization ends, so clients and proxies need long timeouts.
+- With `stream=true`, a `: keep-alive` comment is sent every 10 seconds until the results are ready, which SSE clients
+  ignore. Use it behind proxies with a fixed time limit, such as Cloudflare. An error after the first 10 seconds
+  arrives as an `error` object in the stream, because the status `200` has already been sent. If the client
+  disconnects, its diarization is stopped.
 
 With the `openai` client set up as under [Python](#python), pass the speaker limits through `extra_body`:
 
@@ -366,8 +370,11 @@ asr.example.com {
   there, matching `MAX_UPLOAD_SIZE_MB`, and restrict who can connect if the service does not need to be public.
 - **Streaming:** Caddy passes server-sent events through as they arrive. Other proxies may buffer them; with nginx, set
   `proxy_buffering off`, and also raise `client_max_body_size` and, for long files, `proxy_read_timeout`.
-- **Diarization:** no response bytes arrive until it ends, so proxy read timeouts must cover the whole request,
-  including the wait for other diarizations.
+- **Diarization:** without `stream=true`, no response bytes arrive until it ends, so proxy read timeouts must cover the
+  whole request, including the wait for other diarizations.
+- **Cloudflare:** its proxy gives up with error `524` after
+  [125 seconds](https://developers.cloudflare.com/fundamentals/reference/connection-limits/) without a response, which
+  only Enterprise plans can change. Use `stream=true` for diarization. Uploads are limited to 100 MB on Free and Pro.
 
 Setting `BIND_ADDRESS=0.0.0.0` publishes the unencrypted port on all IPv4 interfaces. Ports published by Docker bypass
 `ufw` rules, so `ufw` will not protect it.
@@ -493,7 +500,8 @@ The volume needs no backup, because the models can be downloaded again. `.env` h
 | Transcript is in the wrong language | Add the language to `ASR_LANGUAGES`, or pass `language`. |
 | Port already in use | Change `HOST_PORT`. |
 | `400` `diarization_disabled` (`422` on `/asr`) | `DIARIZATION_ENABLED` is `false`. |
-| `504` `diarization_timeout` | Diarization took longer than `DIARIZATION_TIMEOUT`. Raise it or send shorter audio. A `504` from a proxy means its read timeout is too short. |
+| `504` `diarization_timeout` | Diarization took longer than `DIARIZATION_TIMEOUT`. Raise it or send shorter audio. A `504` from a proxy, or `524` from Cloudflare, means its read timeout is too short: use `stream=true`. |
+| Every path returns an empty `200` | The request does not reach the service. Check the proxy's hostname and upstream address. |
 | `500` `diarization_failed` | Probably out of memory: only the diarization process is killed, and the service keeps running. `docker compose logs tinyasr` gives the reason; see [Sizing](#sizing). |
 | One person is split into two, or two are merged | Pass `min_speakers` and `max_speakers`, or change `DIARIZATION_THRESHOLD`: lower it if speakers are merged, raise it if one is split. |
 

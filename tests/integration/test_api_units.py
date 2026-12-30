@@ -1,4 +1,4 @@
-"""Runs tests/unit/test_api.py inside the image, because it needs the upstream package that only exists there."""
+"""Runs unit tests inside the image: test_api.py needs the upstream package, test_engine.py the Python version there."""
 
 import importlib.util
 from pathlib import Path
@@ -10,7 +10,7 @@ IMAGE = "localhost/tinyasr-diarize:0.1.0"
 PACKAGES = ["pytest", "_pytest", "pluggy", "iniconfig", "packaging", "pygments"]
 
 
-def test_api_units_in_the_image(stack):  # the stack has built the image
+def test_units_in_the_image(stack):  # the stack has built the image
     mounts = []
     for name in PACKAGES:
         directory = Path(importlib.util.find_spec(name).origin).parent
@@ -23,7 +23,8 @@ def test_api_units_in_the_image(stack):  # the stack has built the image
             *mounts, "-v", f"{ROOT / 'tests/unit'}:/repo/tests/unit:ro",
             "-e", "PYTHONPATH=/pytest:/app", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "XDG_CACHE_HOME=/tmp",
             "--entrypoint", "/app/.venv/bin/python", IMAGE,
-            "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir=/repo", "/repo/tests/unit/test_api.py",
+            "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir=/repo",
+            "/repo/tests/unit/test_api.py", "/repo/tests/unit/test_engine.py",
         ],
         check=False,
     )  # fmt: skip

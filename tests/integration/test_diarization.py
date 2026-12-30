@@ -3,12 +3,24 @@
 import json
 import re
 import string
+import time
 from dataclasses import dataclass
 
 import httpx2
 import openai
 import pytest
-from harness import asr, ok, openai_error, parse_cues, silence, squash, sse_events, transcribe, wav_seconds
+from harness import (
+    asr,
+    ok,
+    openai_error,
+    parse_cues,
+    repeated_wav,
+    silence,
+    squash,
+    sse_events,
+    transcribe,
+    wav_seconds,
+)
 
 # name: file, language, number of speakers
 CASES = {
@@ -245,3 +257,45 @@ def test_openai_client(cases):
         assert done.type == "transcript.text.done" and done.text == case.plain
         forced = client.audio.transcriptions.create(**options, extra_body={"min_speakers": 1, "max_speakers": 1})
         assert {segment.speaker for segment in forced.segments} == {"A"}
+
+
+@pytest.mark.slow
+def test_long_stream_is_kept_alive(stack, sample):
+    """Proxies drop a response that sends nothing for a couple of minutes, so a long diarization sends comments."""
+    files = [sample("1-two-speakers-en.wav"), sample("2-two-speakers-en.wav")]
+    audio = repeated_wav(files, 240)  # long enough to take more than one keep-alive interval
+    options = {"response_format": "diarized_json", "language": "en"}
+    with stack.client() as client:
+        plain = ok(transcribe(client, audio, **options)).json()
+        data = {"model": "whisper-1", "stream": "true", **options}
+        start = time.monotonic()
+        with client.stream("POST", "/v1/audio/transcriptions", data=data, files={"file": ("a.wav", audio)}) as response:
+            chunks = response.iter_raw()
+            first = next(chunks)
+            first_byte = time.monotonic() - start
+            text = (first + b"".join(chunks)).decode()
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache" and response.headers["x-accel-buffering"] == "no"
+    assert first_byte < 13, f"the first byte took {first_byte:.1f}s"
+    assert ": keep-alive" in text.splitlines(), text[:200]
+    *segments, done = sse_events(text)
+    assert segments == plain["segments"]
+    assert done == {"type": "transcript.text.done", "text": plain["text"], "usage": plain["usage"]}
+
+    # The official client ignores the comments
+    with openai.OpenAI(
+        base_url=f"{stack.url}/v1",
+        api_key=stack.api_key,
+        max_retries=0,
+        http_client=httpx2.Client(trust_env=False, timeout=600),
+    ) as client:
+        start = time.monotonic()
+        stream = client.audio.transcriptions.create(
+            model="whisper-1", file=("a.wav", audio), stream=True, **options
+        )  # fmt: skip
+        *segments, done = stream
+        assert time.monotonic() - start > 11, "too fast to have had comments"
+    assert [(event.speaker, event.text) for event in segments] == [
+        (segment["speaker"], segment["text"]) for segment in plain["segments"]
+    ]
+    assert done.type == "transcript.text.done" and done.text == plain["text"]

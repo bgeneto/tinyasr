@@ -126,6 +126,60 @@ for directory, _, names in os.walk("/cache"):
 print(json.dumps(sorted(files)))
 """
 
+# Diarization workers and zombies. The pattern does not match this program's own command line.
+WORKERS = """
+import os
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        with open(f"/proc/{pid}/stat") as stat:
+            state = stat.read().rsplit(")", 1)[1].split()[0]
+        with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
+            worker = b"-m\\0tinyasr_diarize.worker" in cmdline.read()
+    except OSError:
+        continue
+    if worker or state == "Z":
+        print(pid)
+"""
+
+
+@pytest.fixture(scope="module")
+def single_stack(start_stack):
+    """Only one request at a time."""
+    stack = start_stack(ASR_LANGUAGES="en", MAX_PENDING_REQUESTS="1")
+    yield stack
+    stack.down()
+
+
+@pytest.mark.slow
+def test_disconnect_stops_the_diarization(single_stack, jfk, sample):
+    audio = speech(sample, 600)  # enough to be still diarizing well after the first comment
+    data = {"model": "whisper-1", "response_format": "diarized_json", "language": "en", "stream": "true"}
+
+    def workers() -> list[str]:
+        return single_stack.exec_python(WORKERS).split()
+
+    with single_stack.client() as other, HealthProbe(single_stack.url) as health:
+        with single_stack.client() as client:
+            files = {"file": ("a.wav", audio)}
+            with client.stream("POST", "/v1/audio/transcriptions", data=data, files=files) as response:
+                assert response.status_code == 200
+                deadline = time.monotonic() + 180
+                while not workers():
+                    assert time.monotonic() < deadline, "no worker process appeared"
+                    time.sleep(0.2)
+                assert transcribe(other, jfk, "jfk.flac").status_code == 503
+                assert workers(), "the diarization ended before the client left"
+        # The connection is closed now, in the middle of the response
+        disconnected = time.monotonic()
+        while workers() or transcribe(other, jfk, "jfk.flac").status_code != 200:
+            assert time.monotonic() - disconnected < 15, f"still busy, workers: {workers()}"
+            time.sleep(0.5)
+    assert not health.failed, f"{health.failed} of {len(health.calls)} calls of /health failed"
+    logs = single_stack.logs()
+    assert "Diarization cancelled" in logs
+    assert "Traceback" not in logs and " ERROR " not in logs, logs[-4000:]
+
+
 # The service is the child of the init process that Compose adds
 KILL_SERVER = """
 import os, signal

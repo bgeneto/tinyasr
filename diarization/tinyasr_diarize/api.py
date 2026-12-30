@@ -3,11 +3,15 @@ Adds diarization to upstream's two transcription endpoints. Each is replaced by 
 new ones, which calls upstream's handler unchanged unless diarization is requested.
 """
 
+import asyncio
 import inspect
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from functools import partial
+from threading import Event
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -19,7 +23,7 @@ from fastapi.routing import APIRoute
 from tinyasr_kit import SAMPLE_RATE, UnsupportedLanguageError
 
 from tinyasr_diarize.config import Config, load
-from tinyasr_diarize.engine import DiarizationError, DiarizationTimeout, Diarizer
+from tinyasr_diarize.engine import DiarizationCancelled, DiarizationError, DiarizationTimeout, Diarizer
 from tinyasr_diarize.merge import letter_label, split_by_speaker, whisper_label
 
 logger = logging.getLogger(__name__)
@@ -27,17 +31,22 @@ logger = logging.getLogger(__name__)
 DISABLED = "Speaker diarization is disabled on this server"
 TOO_FEW = "min_speakers must not be greater than max_speakers"
 
+# A streamed diarization sends a comment this often until there is a result; proxies drop connections that are silent
+KEEP_ALIVE_SECONDS = 10
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
 
 def _diarize(
     diarizer: Diarizer, audio, filename: str, code: str | None, prompt: str | None,
     keywords: list[str], candidates: list[str], min_speakers: int | None, max_speakers: int | None,
+    cancel: Event | None = None,
 ) -> tuple[dict, list[dict]]:  # fmt: skip
     """Returns upstream's transcription and its segments split by speaker."""
     start = time.time()
     result = service.asr_model.transcribe(audio, code, prompt, keywords, candidates)
     turns = []
     if any(segment["words"] for segment in result["segments"]):
-        turns = diarizer.diarize(audio, min_speakers, max_speakers)
+        turns = diarizer.diarize(audio, min_speakers, max_speakers, cancel)
     segments = split_by_speaker(result["segments"], turns)
     logger.info(
         "Diarized %r (%.1fs of audio, language %s, %d speakers) in %.1fs",
@@ -58,6 +67,56 @@ def _openai_segments(segments: list[dict]) -> list[dict]:
         }
         for number, segment in enumerate(segments, start=1)
     ]
+
+
+def _openai_events(result: dict, segments: list[dict], usage: dict) -> list[dict]:
+    done = {"type": "transcript.text.done", "text": result["text"], "usage": usage}
+    return [*_openai_segments(segments), done]
+
+
+class _PendingStream(StreamingResponse):
+    """
+    The events of a diarization that is still running, preceded by comments until it is done. It is told to stop when
+    the response ends, which it does at once if the client disconnects.
+    """
+
+    def __init__(self, work: Future, cancel: Event, filename: str, usage: dict):
+        super().__init__(self._chunks(usage), media_type="text/event-stream", headers=SSE_HEADERS)
+        self._work, self._cancel, self._filename = work, cancel, filename
+
+    async def __call__(self, scope, receive, send):
+        # Only one asyncio future: asyncio logs the exception of any that nobody retrieves
+        self._done = asyncio.wrap_future(self._work)
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Here rather than in _chunks, which never starts if the client has disconnected already
+            self._cancel.set()
+            # The request stays one of the pending ones until its work has stopped
+            await asyncio.wait([self._done])
+            error = self._done.exception()
+            if error and not isinstance(error, DiarizationError | DiarizationCancelled):
+                logger.error("Diarization of %r failed", self._filename, exc_info=error)
+
+    async def _chunks(self, usage: dict) -> AsyncIterator[str]:
+        while not self._done.done():
+            yield ": keep-alive\n\n"
+            await asyncio.wait([self._done], timeout=KEEP_ALIVE_SECONDS)
+        # The status has been sent, so an error can only be an event
+        try:
+            events = _openai_events(*self._done.result(), usage)
+        except DiarizationTimeout as e:
+            events = [_error_event(str(e), "diarization_timeout")]
+        except DiarizationError as e:
+            events = [_error_event(str(e), "diarization_failed")]
+        except Exception:  # logged in __call__, also if nobody is left to tell
+            events = [_error_event("Speaker diarization failed", "diarization_failed")]
+        for event in events:
+            yield openai_api._sse(event)
+
+
+def _error_event(message: str, code: str) -> dict:
+    return {"error": {"message": message, "type": "server_error", "param": None, "code": code}}
 
 
 def diarized_output(result: dict, segments: list[dict], output: str, words: bool = False) -> str:
@@ -129,19 +188,28 @@ def _transcriptions_handler(diarizer: Diarizer, enabled: bool) -> Callable:
         candidates = [openai_api._language_code(item) for item in params["languages"] or []]
         audio = service.read_audio(file)
         usage = openai_api._usage(len(audio) / SAMPLE_RATE)
+        cancel = Event()
+        diarize = partial(
+            _diarize, diarizer, audio, file.filename, code, params["prompt"], params["keywords"] or [], candidates,
+            min_speakers, max_speakers, cancel,
+        )  # fmt: skip
         try:
-            result, segments = _diarize(
-                diarizer, audio, file.filename, code, params["prompt"], params["keywords"] or [], candidates,
-                min_speakers, max_speakers,
-            )  # fmt: skip
+            if params["stream"]:
+                pool = ThreadPoolExecutor(1)
+                work = pool.submit(diarize)
+                pool.shutdown(wait=False)  # the thread ends with the work
+                if not wait([work], KEEP_ALIVE_SECONDS).done:
+                    return _PendingStream(work, cancel, file.filename, usage)
+                result, segments = work.result()
+            else:
+                result, segments = diarize()
         except DiarizationTimeout as e:
             raise openai_api.openai_error(504, str(e), code="diarization_timeout") from e
         except DiarizationError as e:
             raise openai_api.openai_error(500, str(e), code="diarization_failed") from e
         if params["stream"]:
-            events = _openai_segments(segments)
-            events.append({"type": "transcript.text.done", "text": result["text"], "usage": usage})
-            return StreamingResponse(map(openai_api._sse, events), media_type="text/event-stream")
+            events = map(openai_api._sse, _openai_events(result, segments, usage))
+            return StreamingResponse(events, media_type="text/event-stream", headers=SSE_HEADERS)
         return {
             "task": "transcribe",
             "duration": result["duration"],

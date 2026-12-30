@@ -7,10 +7,11 @@ import textwrap
 import time
 from array import array
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Timer
 
 import pytest
 from tinyasr_diarize.config import Config
-from tinyasr_diarize.engine import DiarizationError, DiarizationTimeout, Diarizer
+from tinyasr_diarize.engine import DiarizationCancelled, DiarizationError, DiarizationTimeout, Diarizer
 
 AUDIO = array("f", [0.25] * 16000)
 
@@ -156,3 +157,77 @@ def test_slot_is_freed_after_a_failure(make):
     for _ in range(3):
         with pytest.raises(DiarizationError):
             diarizer.diarize(AUDIO)
+
+
+def cancel_after(seconds: float) -> Event:
+    cancel = Event()
+    Timer(seconds, cancel.set).start()
+    return cancel
+
+
+# Hangs, without reading the audio, unless it is asked for a number of speakers
+STUCK_WORKER = """
+import os, sys, time
+if sys.argv[-1] == "--num-clusters=-1":
+    open(sys.argv[1], "w").write(str(os.getpid()))
+    time.sleep(60)
+sys.stdin.buffer.read()
+print("[]")
+"""
+
+# More than fits into a pipe, and than it takes a moment to send
+LONG_AUDIO = array("f", [0.25]) * (4 * 1024 * 1024)
+
+
+def test_cancel_while_running_kills_the_worker_and_frees_the_slot(tmp_path, caplog):
+    pid_file = tmp_path / "pid"
+    diarizer = Diarizer(Config(concurrency=1), [sys.executable, "-c", STUCK_WORKER, str(pid_file)])
+    start = time.monotonic()
+    with caplog.at_level("INFO", logger="tinyasr_diarize"), pytest.raises(DiarizationCancelled):
+        diarizer.diarize(LONG_AUDIO, cancel=cancel_after(1))
+    assert time.monotonic() - start < 3
+    with pytest.raises(ProcessLookupError):  # a zombie would still accept the signal
+        os.kill(int(pid_file.read_text()), 0)
+    assert [(record.levelname, record.exc_info) for record in caplog.records] == [("INFO", None)]
+    assert diarizer.diarize(AUDIO, 2, 2, cancel=cancel_after(10)) == []
+
+
+def test_cancel_while_waiting_for_a_slot(make):
+    diarizer = make(concurrency=1, sleep=3)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(diarizer.diarize, AUDIO)
+        time.sleep(0.5)
+        start = time.monotonic()
+        with pytest.raises(DiarizationCancelled):
+            diarizer.diarize(AUDIO, cancel=cancel_after(0.3))
+        assert time.monotonic() - start < 2 and not first.done()
+        assert first.result() == []
+    assert len(make.runs()) == 1
+
+
+def test_a_cancelled_request_starts_no_worker(make):
+    cancel = Event()
+    cancel.set()
+    with pytest.raises(DiarizationCancelled):
+        make().diarize(AUDIO, cancel=cancel)
+    assert make.runs() == []
+
+
+def test_large_audio_reaches_a_worker_that_is_slow_to_read():
+    script = "import sys, time; time.sleep(1); print([[0, len(sys.stdin.buffer.read()), 0]])"
+    diarizer = Diarizer(Config(timeout=20), [sys.executable, "-c", script])
+    assert diarizer.diarize(LONG_AUDIO) == [(0.0, len(LONG_AUDIO) * 4, 0)]
+
+
+def test_worker_that_never_reads_times_out():
+    diarizer = Diarizer(Config(timeout=1), [sys.executable, "-c", "import time; time.sleep(60)"])
+    start = time.monotonic()
+    with pytest.raises(DiarizationTimeout):
+        diarizer.diarize(LONG_AUDIO)
+    assert time.monotonic() - start < 10
+
+
+def test_worker_that_exits_without_reading(caplog):
+    with pytest.raises(DiarizationError):
+        Diarizer(Config(), [sys.executable, "-c", "raise SystemExit('boom')"]).diarize(LONG_AUDIO)
+    assert "exit status 1" in caplog.text

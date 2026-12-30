@@ -3,11 +3,14 @@ The endpoints with a fake speech model and diarizer. They need upstream's "app" 
 built image (or an environment with tinyasr-service installed).
 """
 
+import asyncio
 import io
 import json
 import logging
 import os
+import time
 import wave
+from threading import BoundedSemaphore
 
 import pytest
 
@@ -22,7 +25,7 @@ from app.results import build_result  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from tinyasr_diarize import api  # noqa: E402
 from tinyasr_diarize.config import Config  # noqa: E402
-from tinyasr_diarize.engine import DiarizationError, DiarizationTimeout  # noqa: E402
+from tinyasr_diarize.engine import DiarizationCancelled, DiarizationError, DiarizationTimeout  # noqa: E402
 
 KEY = {"Authorization": f"Bearer {CONFIG.API_KEY}"}
 TURNS = [(0.0, 1.0, 1), (1.0, 3.0, 0)]
@@ -46,11 +49,12 @@ SEGMENTS = [segment(0, [(" How", 0.1, 0.4), (" are", 0.45, 0.6), (" you?", 0.65,
 
 
 class FakeDiarizer:
-    def __init__(self, turns=TURNS, error=None):
-        self.turns, self.error, self.calls = turns, error, []
+    def __init__(self, turns=TURNS, error=None, delay=0):
+        self.turns, self.error, self.delay, self.calls = turns, error, delay, []
 
-    def diarize(self, audio, min_speakers=None, max_speakers=None):
+    def diarize(self, audio, min_speakers=None, max_speakers=None, cancel=None):
         self.calls.append((len(audio), min_speakers, max_speakers))
+        time.sleep(self.delay)
         if self.error:
             raise self.error
         return self.turns
@@ -189,6 +193,7 @@ def test_diarized_stream(install):
     plain = openai_request(client, response_format="diarized_json").json()
     response = openai_request(client, response_format="diarized_json", stream="true")
     assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache" and response.headers["x-accel-buffering"] == "no"
     events = [json.loads(line.removeprefix("data: ")) for line in response.text.split("\n\n") if line]
     assert events[:-1] == plain["segments"]
     assert events[-1] == {"type": "transcript.text.done", "text": plain["text"], "usage": plain["usage"]}
@@ -320,3 +325,107 @@ def test_diarization_counts_towards_pending_requests(install, monkeypatch):
     monkeypatch.setattr(service, "pending_requests", Full())
     assert openai_request(client, response_format="diarized_json").status_code == 503
     assert asr_request(client, diarize="true").status_code == 503
+
+
+def slow_stream(install, monkeypatch, diarizer):
+    """A diarized stream whose result takes several keep-alive intervals; returns the comments and the events."""
+    monkeypatch.setattr(api, "KEEP_ALIVE_SECONDS", 0.05)
+    client, _ = install(diarizer)
+    response = openai_request(client, response_format="diarized_json", stream="true")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache" and response.headers["x-accel-buffering"] == "no"
+    blocks = [block for block in response.text.split("\n\n") if block]
+    comments = [block for block in blocks if block == ": keep-alive"]
+    assert blocks[: len(comments)] == comments
+    return comments, [json.loads(block.removeprefix("data: ")) for block in blocks[len(comments) :]]
+
+
+def test_slow_stream_is_kept_alive(install, monkeypatch):
+    client, _ = install()
+    fast = openai_request(client, response_format="diarized_json", stream="true").text
+    assert "keep-alive" not in fast
+    comments, events = slow_stream(install, monkeypatch, FakeDiarizer(delay=0.5))
+    assert len(comments) >= 3
+    assert events == [json.loads(line.removeprefix("data: ")) for line in fast.split("\n\n") if line]
+
+
+@pytest.mark.parametrize(
+    "error, message, code",
+    [
+        (DiarizationError("Speaker diarization failed"), "Speaker diarization failed", "diarization_failed"),
+        (DiarizationTimeout("Speaker diarization timed out"), "Speaker diarization timed out", "diarization_timeout"),
+        (RuntimeError("secret internals"), "Speaker diarization failed", "diarization_failed"),
+    ],
+)
+def test_failures_after_the_stream_has_started(install, monkeypatch, caplog, error, message, code):
+    comments, events = slow_stream(install, monkeypatch, FakeDiarizer(error=error, delay=0.3))
+    assert comments
+    assert events == [{"error": {"message": message, "type": "server_error", "param": None, "code": code}}]
+    logged = [record for record in caplog.records if record.name == "tinyasr_diarize.api" and record.exc_info]
+    assert [record.exc_info[1] for record in logged] == ([error] if type(error) is RuntimeError else [])
+
+
+class EndlessDiarizer:
+    """Runs until it is cancelled, and then takes a moment to stop."""
+
+    stopped = False
+
+    def diarize(self, audio, min_speakers=None, max_speakers=None, cancel=None):
+        assert cancel.wait(10), "not cancelled"
+        time.sleep(0.2)
+        self.stopped = True
+        raise DiarizationCancelled
+
+
+def stream_and_disconnect(client, pending, after: int) -> list[bytes]:
+    """Calls the app as the server does, and disconnects once `after` parts of the body have been sent."""
+    request = client.build_request(
+        "POST", "/v1/audio/transcriptions", headers=KEY, files={"file": ("talk.wav", AUDIO)},
+        data={"model": "x", "response_format": "diarized_json", "stream": "true"},
+    )  # fmt: skip
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1", "method": "POST",
+        "scheme": "http", "path": "/v1/audio/transcriptions", "raw_path": b"/v1/audio/transcriptions",
+        "root_path": "", "query_string": b"", "client": ("test", 1), "server": ("test", 80),
+        "headers": [(name.lower(), value) for name, value in request.headers.raw],
+    }  # fmt: skip
+    messages = [{"type": "http.request", "body": request.read(), "more_body": False}]
+    chunks = []
+
+    async def call():
+        gone = asyncio.Event()
+        if not after:
+            gone.set()
+
+        async def receive():
+            if messages:
+                return messages.pop()
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                assert not pending.acquire(blocking=False), "the request is no longer counted as pending"
+                chunks.append(message["body"])
+                if len(chunks) == after:
+                    gone.set()
+
+        await asyncio.wait_for(webservice.app(scope, receive, send), 10)
+
+    asyncio.run(call())
+    return chunks
+
+
+@pytest.mark.parametrize("after", [0, 3], ids=["before-the-first-event", "while-waiting"])
+def test_disconnect_stops_the_work_and_frees_the_slot(install, monkeypatch, caplog, after):
+    monkeypatch.setattr(api, "KEEP_ALIVE_SECONDS", 0.05)
+    pending = BoundedSemaphore(1)
+    monkeypatch.setattr(service, "pending_requests", pending)
+    diarizer = EndlessDiarizer()
+    client, _ = install(diarizer)
+    chunks = stream_and_disconnect(client, pending, after)
+    assert chunks[:after] == [b": keep-alive\n\n"] * after
+    assert diarizer.stopped, "the request ended before its work did"
+    assert pending.acquire(blocking=False)
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
