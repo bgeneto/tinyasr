@@ -538,6 +538,8 @@ scripts/test.sh -m recording
 
 ## Licences
 
+The files in this repository are [MIT licensed](LICENSE). What the image is built from has its own licences:
+
 [tinyasr-service](https://github.com/ahmetoner/tinyasr-service) is MIT licensed.
 [TinyASR](https://github.com/dkaraush/tinyasr) and its [models](https://huggingface.co/TelegramMessenger/TinyASR) are
 licensed under Apache-2.0. The image also includes third-party components under their own licences, among them FFmpeg
