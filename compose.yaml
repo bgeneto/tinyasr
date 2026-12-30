@@ -1,0 +1,99 @@
+name: tinyasr
+
+# The published service image; diarization is added to it in ./diarization/Dockerfile.
+x-base-image: &base-image ${TINYASR_IMAGE:-onerahmet/tinyasr-service:0.1.0@sha256:32e99c903966b3aa0967403609f143fb8e827e4d866a375e5dfebc775afcbb09}
+
+services:
+  # A new named volume belongs to root; hand it to the unprivileged service user.
+  cache-init:
+    image: *base-image
+    user: "0:0"
+    entrypoint: ["chown", "10001:10001", "/cache"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    volumes:
+      - models:/cache
+
+  tinyasr:
+    # Built locally. The localhost/ prefix keeps Docker from looking for it on Docker Hub.
+    image: localhost/tinyasr-diarize:0.1.0
+    build:
+      context: ./diarization
+      args:
+        BASE_IMAGE: *base-image
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Uploads are buffered here; what is stored counts towards the memory limit.
+    tmpfs:
+      - /tmp:size=${TMP_SIZE:-1g},mode=1777,nosuid,nodev,noexec
+    volumes:
+      - models:/cache
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-9000}:9000"
+    environment:
+      XDG_CACHE_HOME: /cache
+      API_KEY: "${API_KEY:?API_KEY is required. Copy .env.example to .env and set it, e.g. to the output of 'openssl rand -hex 32'}"
+      # "-" rather than ":-" on purpose: unset means en,pt, but set-and-empty means all languages.
+      ASR_LANGUAGES: "${ASR_LANGUAGES-en,pt}"
+      # Empty: the service uses the number of cores, at most 4.
+      ASR_CPU_THREADS: "${ASR_CPU_THREADS:-}"
+      ASR_BEAM_SIZE: "${ASR_BEAM_SIZE:-1}"
+      ASR_PARAGRAPHS: "${ASR_PARAGRAPHS:-true}"
+      ASR_MAX_LOADED_MODELS: "${ASR_MAX_LOADED_MODELS:-4}"
+      MODEL_IDLE_TIMEOUT: "${MODEL_IDLE_TIMEOUT:-0}"
+      MAX_UPLOAD_SIZE_MB: "${MAX_UPLOAD_SIZE_MB:-100}"
+      MAX_PENDING_REQUESTS: "${MAX_PENDING_REQUESTS:-4}"
+      DIARIZATION_ENABLED: "${DIARIZATION_ENABLED:-true}"
+      DIARIZATION_THREADS: "${DIARIZATION_THREADS:-4}"
+      DIARIZATION_THRESHOLD: "${DIARIZATION_THRESHOLD:-0.85}"
+      DIARIZATION_CONCURRENCY: "${DIARIZATION_CONCURRENCY:-1}"
+      DIARIZATION_TIMEOUT: "${DIARIZATION_TIMEOUT:-1800}"
+      MCP_ENABLED: "${MCP_ENABLED:-true}"
+      MCP_ALLOW_PRIVATE_URLS: "${MCP_ALLOW_PRIVATE_URLS:-false}"
+      CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-}"
+      ROOT_PATH: "${ROOT_PATH:-}"
+      HF_ENDPOINT: "${HF_ENDPOINT:-}"
+      SUBTITLE_MAX_LINE_WIDTH: "${SUBTITLE_MAX_LINE_WIDTH:-}"
+      SUBTITLE_MAX_LINE_COUNT: "${SUBTITLE_MAX_LINE_COUNT:-}"
+      SUBTITLE_HIGHLIGHT_WORDS: "${SUBTITLE_HIGHLIGHT_WORDS:-false}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    # Equal values: no swap on top of the limit.
+    mem_limit: ${MEMORY_LIMIT:-4g}
+    memswap_limit: ${MEMORY_LIMIT:-4g}
+    # Threads count too, and each decoded upload keeps about 15 until Python's garbage collection. Peaks around 1000 were
+    # measured; at the limit, diarization fails or hangs.
+    pids_limit: 2048
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    depends_on:
+      cache-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:9000/health', timeout=4)"
+      # The first start downloads the models.
+      start_period: 5m
+      start_interval: 2s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  models:

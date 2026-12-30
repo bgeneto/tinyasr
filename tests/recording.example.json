@@ -1,0 +1,9 @@
+{
+  "path": "~/recordings/team-meeting.mp3",
+  "language": "en",
+  "speakers": 3,
+  "same_speaker": [[12.5, 95.0], [40.0, 180.5]],
+  "different_speakers": [[12.5, 40.0]],
+  "max_seconds": 300,
+  "max_memory_mb": 3000
+}

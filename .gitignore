@@ -1,0 +1,41 @@
+# Secrets and local overrides
+.env
+.env.*
+!.env.example
+compose.override.yaml
+compose.override.yml
+docker-compose.override.yml
+
+# Audio, video and transcripts
+*.aac
+*.flac
+*.m4a
+*.mp3
+*.ogg
+*.opus
+*.wav
+*.wma
+*.avi
+*.mkv
+*.mov
+*.mp4
+*.webm
+*.srt
+*.vtt
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Tests: private recording settings and downloaded samples
+tests/recording.local.json
+tests/.cache/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
