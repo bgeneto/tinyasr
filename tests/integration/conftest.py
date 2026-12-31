@@ -50,6 +50,12 @@ def api(stack):
 
 
 @pytest.fixture(scope="session")
+def sherpa_stack(start_stack) -> Stack:
+    """The slower diarization engine, also for tests that need a diarization to take a while."""
+    return start_stack(ASR_LANGUAGES="en", MAX_PENDING_REQUESTS="2", DIARIZATION_ENGINE="sherpa")
+
+
+@pytest.fixture(scope="session")
 def restricted_stack(start_stack) -> Stack:
     """Diarization off and small limits."""
     return start_stack(

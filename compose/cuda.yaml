@@ -1,0 +1,14 @@
+# Included by ../compose.yaml with DEVICE=cuda. The host needs the NVIDIA driver and the NVIDIA Container Toolkit.
+services:
+  tinyasr:
+    # The CUDA libraries take host memory too: four 1-hour files with diarization at once took 4.4 GB. Equal values: no
+    # swap on top of the limit.
+    mem_limit: ${MEMORY_LIMIT:-6g}
+    memswap_limit: ${MEMORY_LIMIT:-6g}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_ID:-0}"]
+              capabilities: [gpu]

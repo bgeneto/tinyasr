@@ -27,7 +27,7 @@ time.sleep(plan.get("sleep", 0))
 with open(plan["log"], "a") as log:
     entry = {"args": args, "bytes": len(data), "pid": os.getpid(), "start": start, "end": time.monotonic()}
     log.write(json.dumps(entry) + "\\n")
-if plan.get("mode") == "crash":
+if plan.get("mode") == "crash" or f"{args['engine']} {args['device']}" in plan.get("broken", []):
     sys.exit("boom")
 if plan.get("mode") == "kill":
     os.kill(os.getpid(), signal.SIGKILL)
@@ -46,8 +46,10 @@ def make(tmp_path):
     script.write_text(textwrap.dedent(FAKE_WORKER))
     log = tmp_path / "log"
 
-    def create(timeout=20, concurrency=1, **plan):
-        config = Config(threads=3, threshold=0.7, concurrency=concurrency, timeout=timeout)
+    def create(timeout=20, concurrency=1, engine="nemotron", device="cpu", **plan):
+        config = Config(
+            engine=engine, device=device, threads=3, threshold=0.7, concurrency=concurrency, timeout=timeout
+        )
         return Diarizer(config, [sys.executable, str(script), json.dumps(plan | {"log": str(log)})])
 
     create.runs = lambda: [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -58,16 +60,28 @@ def clusters(make):
     return [int(run["args"]["num-clusters"]) for run in make.runs()]
 
 
+def used(make):
+    return [(run["args"]["engine"], run["args"]["device"]) for run in make.runs()]
+
+
 def test_passes_audio_and_settings_and_returns_turns(make):
     assert make(counts={"-1": 2}).diarize(AUDIO) == [(0.0, 0.5, 0), (1.0, 1.5, 1)]
     [run] = make.runs()
     assert run["bytes"] == len(AUDIO) * 4
-    assert run["args"] == {"threshold": "0.7", "threads": "3", "num-clusters": "-1"}
+    assert run["args"] == {
+        "threshold": "0.7",
+        "threads": "3",
+        "engine": "nemotron",
+        "device": "cpu",
+        "num-clusters": "-1",
+    }
 
 
-def test_equal_min_and_max_is_an_exact_count(make):
-    assert len(make().diarize(AUDIO, 3, 3)) == 3
+@pytest.mark.parametrize("engine", ["nemotron", "sherpa"])
+def test_equal_min_and_max_is_an_exact_count_from_sherpa(make, engine):
+    assert len(make(engine=engine, device="cuda").diarize(AUDIO, 3, 3)) == 3
     assert clusters(make) == [3]
+    assert used(make) == [("sherpa", "cuda")]
 
 
 @pytest.mark.parametrize(
@@ -83,15 +97,61 @@ def test_equal_min_and_max_is_an_exact_count(make):
         (6, None, 1, [-1, 1]),
     ],
 )
-def test_runs_again_only_if_the_count_is_out_of_range(make, found, low, high, expected):
-    turns = make(counts={"-1": found}).diarize(AUDIO, low, high)
+@pytest.mark.parametrize("engine, device", [("nemotron", "cpu"), ("nemotron", "cuda"), ("sherpa", "cpu")])
+def test_runs_again_only_if_the_count_is_out_of_range(make, engine, device, found, low, high, expected):
+    turns = make(engine=engine, device=device, counts={"-1": found}).diarize(AUDIO, low, high)
     assert clusters(make) == expected
+    # Only sherpa-onnx can be told a number of speakers
+    assert used(make) == [(engine, device), ("sherpa", device)][: len(expected)]
     assert len(turns) == (found if len(expected) == 1 else expected[-1])
 
 
 def test_no_turns_are_not_retried(make):
     assert make(counts={"-1": 0}).diarize(AUDIO, 2, 4) == []
     assert clusters(make) == [-1]
+
+
+def test_a_failed_gpu_run_is_repeated_on_the_cpu(make, caplog):
+    assert len(make(device="cuda", broken=["nemotron cuda"], counts={"-1": 2}).diarize(AUDIO)) == 2
+    assert used(make) == [("nemotron", "cuda"), ("nemotron", "cpu")]
+    assert ("WARNING", "Diarization on the GPU failed; repeating it on the CPU") in [
+        (record.levelname, record.getMessage()) for record in caplog.records
+    ]
+
+
+def test_the_cpu_repeat_can_be_followed_by_a_forced_run(make):
+    assert len(make(device="cuda", broken=["nemotron cuda"], counts={"-1": 1}).diarize(AUDIO, 2, 4)) == 2
+    assert used(make) == [("nemotron", "cuda"), ("nemotron", "cpu"), ("sherpa", "cuda")]
+
+
+def test_the_cpu_repeat_happens_only_once(make):
+    with pytest.raises(DiarizationError):
+        make(device="cuda", mode="crash").diarize(AUDIO)
+    assert used(make) == [("nemotron", "cuda"), ("nemotron", "cpu")]
+
+
+@pytest.mark.parametrize("engine, device", [("nemotron", "cpu"), ("sherpa", "cpu"), ("sherpa", "cuda")])
+def test_other_failures_are_not_repeated(make, engine, device):
+    with pytest.raises(DiarizationError):
+        make(engine=engine, device=device, mode="crash").diarize(AUDIO)
+    assert used(make) == [(engine, device)]
+
+
+def test_no_cpu_repeat_after_a_timeout(make, caplog):
+    with pytest.raises(DiarizationTimeout):
+        make(device="cuda", timeout=1, sleep=30).diarize(AUDIO)
+    assert "repeating" not in caplog.text
+
+
+def test_no_cpu_repeat_after_a_cancellation(make, caplog):
+    with pytest.raises(DiarizationCancelled):
+        make(device="cuda", sleep=30).diarize(AUDIO, cancel=cancel_after(1))
+    assert "repeating" not in caplog.text
+
+
+def test_the_cpu_repeat_shares_the_time_limit(make):
+    with pytest.raises(DiarizationTimeout):
+        make(device="cuda", timeout=1.5, sleep=1, broken=["nemotron cuda"]).diarize(AUDIO)
 
 
 def test_empty_audio_needs_no_worker(make):

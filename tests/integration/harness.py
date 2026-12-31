@@ -21,6 +21,11 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = ROOT / "compose.yaml"
+# TEST_DEVICE=cuda runs the tests on the GPU numbered TEST_GPU_ID
+DEVICE = os.environ.get("TEST_DEVICE") or "cpu"
+GPU_ID = os.environ.get("TEST_GPU_ID") or "0"
+IMAGE = f"localhost/tinyasr-diarize:0.2.0-{DEVICE}"
+MEMORY_LIMIT = (6 if DEVICE == "cuda" else 4) * 1024**3  # the default
 PROJECT_PREFIX = "tinyasr-test-"
 RATE = 16000
 
@@ -30,9 +35,10 @@ RATE = 16000
 def clean_environment() -> dict:
     """
     The environment without anything that would change the stack. Variables of the shell take precedence over an
-    --env-file, so every variable that compose.yaml mentions is removed, as are Compose's own settings.
+    --env-file, so every variable that the Compose files mention is removed, as are Compose's own settings.
     """
-    names = set(re.findall(r"\$\{?([A-Za-z_]\w*)", COMPOSE_FILE.read_text()))
+    files = [COMPOSE_FILE, *(ROOT / "compose").glob("*.yaml")]
+    names = set(re.findall(r"\$\{?([A-Za-z_]\w*)", "".join(file.read_text() for file in files)))
     return {key: value for key, value in os.environ.items() if key not in names and not key.startswith("COMPOSE_")}
 
 
@@ -73,7 +79,8 @@ class Stack:
         self.stopped = False
         self._directory = Path(tempfile.mkdtemp(prefix=self.project + "-"))
         self._env_file = self._directory / "env"
-        values = {"API_KEY": self.api_key, "HOST_PORT": str(self.port), "ASR_LANGUAGES": "en,pt", **settings}
+        values = {"API_KEY": self.api_key, "HOST_PORT": str(self.port), "DEVICE": DEVICE, "GPU_ID": GPU_ID}
+        values |= {"ASR_LANGUAGES": "en,pt", **settings}
         self._env_file.write_text("".join(f"{key}={value}\n" for key, value in values.items()))
         atexit.register(self.down)
 

@@ -4,7 +4,7 @@ import json
 
 import httpx
 import pytest
-from harness import PROJECT_PREFIX, compose_command, ok, openai_error, run, silence
+from harness import MEMORY_LIMIT, PROJECT_PREFIX, compose_command, ok, openai_error, run, silence
 
 AUDIO = silence(0.5)
 MCP_REQUEST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
@@ -102,14 +102,14 @@ def test_container_settings(stack):
     assert host["CapDrop"] == ["ALL"] and not host["CapAdd"]
     assert any(option.startswith("no-new-privileges") for option in host["SecurityOpt"])
     assert host["Privileged"] is False
-    assert host["Memory"] == host["MemorySwap"] == 4 * 1024**3
+    assert host["Memory"] == host["MemorySwap"] == MEMORY_LIMIT
     assert 0 < host["PidsLimit"] <= 4096
 
 
 def test_limits_are_in_force(stack):
     code = "for name in ('memory.max', 'memory.swap.max', 'pids.max'): print(open('/sys/fs/cgroup/' + name).read())"
     pids = str(stack.inspect()["HostConfig"]["PidsLimit"])
-    assert stack.exec_python(code).split() == [str(4 * 1024**3), "0", pids]
+    assert stack.exec_python(code).split() == [str(MEMORY_LIMIT), "0", pids]
 
 
 def test_published_on_loopback_only(stack):

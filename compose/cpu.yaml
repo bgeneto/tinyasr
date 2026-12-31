@@ -1,0 +1,6 @@
+# Included by ../compose.yaml with DEVICE=cpu, the default.
+services:
+  tinyasr:
+    # Four 1-hour files with diarization at once took 2.8 GB. Equal values: no swap on top of the limit.
+    mem_limit: ${MEMORY_LIMIT:-4g}
+    memswap_limit: ${MEMORY_LIMIT:-4g}

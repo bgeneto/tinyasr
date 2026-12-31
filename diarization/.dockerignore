@@ -1,3 +1,5 @@
 *
 !requirements.txt
+!requirements-cuda.txt
+!unpack_nemo.py
 !tinyasr_diarize/*.py

@@ -1,11 +1,13 @@
-"""Runs unit tests inside the image: test_api.py needs the upstream package, test_engine.py the Python version there."""
+"""
+Runs unit tests inside the image: test_api.py and test_gpu.py need the upstream package, test_engine.py the Python
+version there.
+"""
 
 import importlib.util
 from pathlib import Path
 
-from harness import ROOT, run
+from harness import IMAGE, ROOT, run
 
-IMAGE = "localhost/tinyasr-diarize:0.1.0"
 # pytest and what it needs, all pure Python, so the installed copies also work with the image's Python
 PACKAGES = ["pytest", "_pytest", "pluggy", "iniconfig", "packaging", "pygments"]
 
@@ -24,7 +26,8 @@ def test_units_in_the_image(stack):  # the stack has built the image
             "-e", "PYTHONPATH=/pytest:/app", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "XDG_CACHE_HOME=/tmp",
             "--entrypoint", "/app/.venv/bin/python", IMAGE,
             "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir=/repo",
-            "/repo/tests/unit/test_api.py", "/repo/tests/unit/test_engine.py",
+            "/repo/tests/unit/test_api.py", "/repo/tests/unit/test_engine.py", "/repo/tests/unit/test_gpu.py",
+            "/repo/tests/unit/test_worker.py",
         ],
         check=False,
     )  # fmt: skip

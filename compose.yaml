@@ -21,10 +21,15 @@ services:
       - models:/cache
 
   tinyasr:
+    # What depends on the device: the memory limit and, for cuda, the GPU numbered GPU_ID.
+    extends:
+      file: compose/${DEVICE:-cpu}.yaml
+      service: tinyasr
     # Built locally. The localhost/ prefix keeps Docker from looking for it on Docker Hub.
-    image: localhost/tinyasr-diarize:0.1.0
+    image: localhost/tinyasr-diarize:0.2.0-${DEVICE:-cpu}
     build:
       context: ./diarization
+      target: ${DEVICE:-cpu}
       args:
         BASE_IMAGE: *base-image
     user: "10001:10001"
@@ -42,6 +47,9 @@ services:
     environment:
       XDG_CACHE_HOME: /cache
       API_KEY: "${API_KEY:?API_KEY is required. Copy .env.example to .env and set it, e.g. to the output of 'openssl rand -hex 32'}"
+      DEVICE: "${DEVICE:-cpu}"
+      GPU_BATCH_SIZE: "${GPU_BATCH_SIZE:-4}"
+      GPU_IDLE_TIMEOUT: "${GPU_IDLE_TIMEOUT:-0}"
       # "-" rather than ":-" on purpose: unset means en,pt, but set-and-empty means all languages.
       ASR_LANGUAGES: "${ASR_LANGUAGES-en,pt}"
       # Empty: the service uses the number of cores, at most 4.
@@ -53,6 +61,7 @@ services:
       MAX_UPLOAD_SIZE_MB: "${MAX_UPLOAD_SIZE_MB:-100}"
       MAX_PENDING_REQUESTS: "${MAX_PENDING_REQUESTS:-4}"
       DIARIZATION_ENABLED: "${DIARIZATION_ENABLED:-true}"
+      DIARIZATION_ENGINE: "${DIARIZATION_ENGINE:-nemotron}"
       DIARIZATION_THREADS: "${DIARIZATION_THREADS:-4}"
       DIARIZATION_THRESHOLD: "${DIARIZATION_THRESHOLD:-0.85}"
       DIARIZATION_CONCURRENCY: "${DIARIZATION_CONCURRENCY:-1}"
@@ -66,9 +75,6 @@ services:
       SUBTITLE_MAX_LINE_COUNT: "${SUBTITLE_MAX_LINE_COUNT:-}"
       SUBTITLE_HIGHLIGHT_WORDS: "${SUBTITLE_HIGHLIGHT_WORDS:-false}"
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
-    # Equal values: no swap on top of the limit.
-    mem_limit: ${MEMORY_LIMIT:-4g}
-    memswap_limit: ${MEMORY_LIMIT:-4g}
     # Threads count too, and each decoded upload keeps about 15 until Python's garbage collection. Peaks around 1000 were
     # measured; at the limit, diarization fails or hangs.
     pids_limit: 2048

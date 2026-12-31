@@ -30,10 +30,15 @@ class DiarizationCancelled(Exception):
 
 
 class Diarizer:
-    """Runs one worker process per diarization, at most `concurrency` at once; further requests wait."""
+    """
+    Diarizes in worker processes, for at most `concurrency` requests at once; further requests wait. Only sherpa-onnx
+    can be told the number of speakers, so it does every run that needs one.
+    """
 
     def __init__(self, config: Config, command: list[str] | None = None):
         self.timeout = config.timeout
+        self._engine = config.engine
+        self._device = config.device
         self._slots = BoundedSemaphore(config.concurrency)
         self._command = [
             *(command or [sys.executable, "-m", "tinyasr_diarize.worker"]),
@@ -73,10 +78,25 @@ class Diarizer:
             self._slots.release()
 
     def _run(self, data: memoryview, deadline: float, cancel: Event, num_clusters: int = -1) -> list[Turn]:
+        engine = self._engine if num_clusters < 0 else "sherpa"
+        try:
+            return self._process(data, deadline, cancel, engine, self._device, num_clusters)
+        except DiarizationTimeout:
+            raise
+        except DiarizationError:
+            if (engine, self._device) != ("nemotron", "cuda"):
+                raise
+            # Typically the GPU is out of memory
+            logger.warning("Diarization on the GPU failed; repeating it on the CPU")
+            return self._process(data, deadline, cancel, engine, "cpu", num_clusters)
+
+    def _process(
+        self, data: memoryview, deadline: float, cancel: Event, engine: str, device: str, num_clusters: int
+    ) -> list[Turn]:
         _check(cancel)
         try:
             with subprocess.Popen(
-                [*self._command, f"--num-clusters={num_clusters}"],
+                [*self._command, f"--engine={engine}", f"--device={device}", f"--num-clusters={num_clusters}"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

@@ -8,9 +8,22 @@ from threading import Barrier
 
 import httpx
 import pytest
-from harness import HealthProbe, asr, ok, openai_error, repeated_wav, run, silence, transcribe
+from harness import (
+    DEVICE,
+    GPU_ID,
+    MEMORY_LIMIT,
+    HealthProbe,
+    asr,
+    ok,
+    openai_error,
+    repeated_wav,
+    run,
+    silence,
+    transcribe,
+)
 
 MB = 1024 * 1024
+GPU_OPTIONS = ["--gpus", f"device={GPU_ID}"] if DEVICE == "cuda" else []
 
 
 def speech(sample, seconds: float) -> bytes:
@@ -94,19 +107,19 @@ def test_threads_stay_far_below_the_process_limit(stack, sample):
 
 
 @pytest.mark.slow
-def test_responsive_during_diarization(stack, api, jfk, sample):
+def test_responsive_during_diarization(sherpa_stack, jfk, sample):
     audio = speech(sample, 150)
 
     def diarize() -> tuple[httpx.Response, float]:
-        with stack.client() as client:
+        with sherpa_stack.client() as client:
             response = transcribe(client, audio, response_format="diarized_json", language="en")
         return response, time.monotonic()
 
-    with ThreadPoolExecutor(1) as pool, HealthProbe(stack.url) as health:
+    with ThreadPoolExecutor(1) as pool, HealthProbe(sherpa_stack.url) as health, sherpa_stack.client() as other:
         start = time.monotonic()
         diarization = pool.submit(diarize)
         time.sleep(2)  # until the upload is read and the diarization running
-        ok(transcribe(api, jfk, "jfk.flac"))
+        ok(transcribe(other, jfk, "jfk.flac"))
         other_finished = time.monotonic()
         response, finished = diarization.result()
     ok(response)
@@ -144,8 +157,8 @@ for pid in filter(str.isdigit, os.listdir("/proc")):
 
 @pytest.fixture(scope="module")
 def single_stack(start_stack):
-    """Only one request at a time."""
-    stack = start_stack(ASR_LANGUAGES="en", MAX_PENDING_REQUESTS="1")
+    """Only one request at a time, and an engine that is slow enough to be interrupted."""
+    stack = start_stack(ASR_LANGUAGES="en", MAX_PENDING_REQUESTS="1", DIARIZATION_ENGINE="sherpa")
     yield stack
     stack.down()
 
@@ -248,7 +261,8 @@ def offline(stack):
             [
                 "docker", "run", "-d", "--name", name, "--network", "none", "--init", "--user", "10001:10001",
                 "--read-only", "--tmpfs", "/tmp:size=256m,mode=1777", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges:true", "--memory", "4g", "-v", f"{volume}:/cache",
+                "--security-opt", "no-new-privileges:true", "--memory", str(MEMORY_LIMIT), *GPU_OPTIONS,
+                "-v", f"{volume}:/cache",
                 "-e", "XDG_CACHE_HOME=/cache", "-e", f"API_KEY={api_key}", "-e", "ASR_LANGUAGES=en,pt",
                 container["Config"]["Image"],
             ]

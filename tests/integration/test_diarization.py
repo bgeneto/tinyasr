@@ -192,6 +192,14 @@ def test_speaker_limits(cases, name, limits, expected):
     assert in_order_of_appearance(segment["speaker"] for segment in segments) == numbered(expected)
 
 
+def test_sherpa_engine(cases, sherpa_stack):
+    case = cases("two-long")
+    with sherpa_stack.client() as client:
+        body = ok(transcribe(client, case.audio, response_format="diarized_json", language="en")).json()
+        plain = ok(transcribe(client, case.audio, language="en")).json()["text"]
+    assert assert_consistent(body, plain, wav_seconds(case.audio)) == letters(2)
+
+
 def test_contradicting_limits(api, jfk):
     limits = {"min_speakers": 3, "max_speakers": 2}
     for data in ({}, {"stream": "true"}):
@@ -260,12 +268,12 @@ def test_openai_client(cases):
 
 
 @pytest.mark.slow
-def test_long_stream_is_kept_alive(stack, sample):
+def test_long_stream_is_kept_alive(sherpa_stack, sample):
     """Proxies drop a response that sends nothing for a couple of minutes, so a long diarization sends comments."""
     files = [sample("1-two-speakers-en.wav"), sample("2-two-speakers-en.wav")]
     audio = repeated_wav(files, 240)  # long enough to take more than one keep-alive interval
     options = {"response_format": "diarized_json", "language": "en"}
-    with stack.client() as client:
+    with sherpa_stack.client() as client:
         plain = ok(transcribe(client, audio, **options)).json()
         data = {"model": "whisper-1", "stream": "true", **options}
         start = time.monotonic()
@@ -284,8 +292,8 @@ def test_long_stream_is_kept_alive(stack, sample):
 
     # The official client ignores the comments
     with openai.OpenAI(
-        base_url=f"{stack.url}/v1",
-        api_key=stack.api_key,
+        base_url=f"{sherpa_stack.url}/v1",
+        api_key=sherpa_stack.api_key,
         max_retries=0,
         http_client=httpx2.Client(trust_env=False, timeout=600),
     ) as client:

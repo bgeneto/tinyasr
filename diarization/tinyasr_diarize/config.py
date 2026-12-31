@@ -5,7 +5,11 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Config:
+    device: str = "cpu"
+    gpu_batch_size: int = 4
+    gpu_idle_timeout: float = 0
     enabled: bool = True
+    engine: str = "nemotron"
     threads: int = 4
     threshold: float = 0.85
     concurrency: int = 1
@@ -17,7 +21,10 @@ def _flag(value: str) -> bool:
 
 
 def load(environ: Mapping[str, str] = os.environ) -> Config:
-    """Reads the DIARIZATION_* variables; unset or empty means the default, anything invalid raises ValueError."""
+    """
+    Reads DEVICE and the GPU_* and DIARIZATION_* variables; unset or empty means the default, anything invalid raises
+    ValueError.
+    """
 
     def read(name: str, parse: Callable, valid: Callable, expected: str):
         value = environ.get(name, "").strip()
@@ -32,7 +39,11 @@ def load(environ: Mapping[str, str] = os.environ) -> Config:
         raise ValueError(f"Invalid {name} {value!r}: expected {expected}")
 
     return Config(
+        device=read("DEVICE", str, {"cpu", "cuda"}.__contains__, "cpu or cuda"),
+        gpu_batch_size=read("GPU_BATCH_SIZE", int, lambda n: 1 <= n <= 64, "an integer from 1 to 64"),
+        gpu_idle_timeout=read("GPU_IDLE_TIMEOUT", float, lambda x: 0 <= x <= 86400, "seconds from 0 to 86400"),
         enabled=read("DIARIZATION_ENABLED", _flag, lambda _: True, "true or false"),
+        engine=read("DIARIZATION_ENGINE", str, {"nemotron", "sherpa"}.__contains__, "nemotron or sherpa"),
         threads=read("DIARIZATION_THREADS", int, lambda n: 1 <= n <= 256, "an integer from 1 to 256"),
         threshold=read("DIARIZATION_THRESHOLD", float, lambda x: 0 < x <= 1, "a number above 0 and at most 1"),
         concurrency=read("DIARIZATION_CONCURRENCY", int, lambda n: 1 <= n <= 64, "an integer from 1 to 64"),

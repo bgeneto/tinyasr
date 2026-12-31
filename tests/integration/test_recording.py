@@ -8,7 +8,7 @@ TINYASR_TEST_RECORDING names); see tests/recording.example.json:
   same_speaker        pairs of times in seconds at which the same person is speaking
   different_speakers  pairs of times at which different people are speaking
   max_seconds         the longest the diarization may take
-  max_memory_mb       the most memory the container may use (MiB)
+  max_memory_mb       the most memory the container may use (MiB); CUDA_MEMORY_MB more on the GPU
 
 The recording is private: failures report times, labels and numbers only, never anything that was said.
 """
@@ -19,10 +19,12 @@ import time
 from pathlib import Path
 
 import pytest
-from harness import ROOT, HealthProbe, squash
+from harness import DEVICE, ROOT, HealthProbe, squash
 
 EXAMPLE = ROOT / "tests" / "recording.example.json"
 SETTINGS = ROOT / "tests" / "recording.local.json"
+# Host memory that the CUDA libraries take in the service and in the diarization process
+CUDA_MEMORY_MB = 1000
 
 _NUMBER = (int, float)
 _FIELDS = {
@@ -196,10 +198,8 @@ class TestRecording:
 
     def test_memory(self, settings, result):
         check(result.restarts == 0, f"the container restarted {result.restarts} times")
-        check(
-            result.peak_mb <= settings["max_memory_mb"],
-            f"peak memory {result.peak_mb:.0f} MiB of {settings['max_memory_mb']} MiB",
-        )
+        limit = settings["max_memory_mb"] + (CUDA_MEMORY_MB if DEVICE == "cuda" else 0)
+        check(result.peak_mb <= limit, f"peak memory {result.peak_mb:.0f} MiB of {limit} MiB")
 
     def test_health_stays_responsive(self, result):
         check(result.health_calls, "/health was never called")
