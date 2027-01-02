@@ -26,7 +26,7 @@ services:
       file: compose/${DEVICE:-cpu}.yaml
       service: tinyasr
     # Built locally. The localhost/ prefix keeps Docker from looking for it on Docker Hub.
-    image: localhost/tinyasr-diarize:0.2.0-${DEVICE:-cpu}
+    image: localhost/tinyasr-diarize:0.3.0-${DEVICE:-cpu}
     build:
       context: ./diarization
       target: ${DEVICE:-cpu}
@@ -52,6 +52,7 @@ services:
       GPU_IDLE_TIMEOUT: "${GPU_IDLE_TIMEOUT:-0}"
       # "-" rather than ":-" on purpose: unset means en,pt, but set-and-empty means all languages.
       ASR_LANGUAGES: "${ASR_LANGUAGES-en,pt}"
+      ASR_PT_MODEL: "${ASR_PT_MODEL:-pt-br}"
       # Empty: the service uses the number of cores, at most 4.
       ASR_CPU_THREADS: "${ASR_CPU_THREADS:-}"
       ASR_BEAM_SIZE: "${ASR_BEAM_SIZE:-1}"

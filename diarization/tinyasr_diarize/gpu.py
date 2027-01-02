@@ -22,6 +22,7 @@ from tinyasr_kit.models import MODEL_FILES, PARAGRAPH_FILE, VAD_FILE, fetch_mode
 from tinyasr_kit.results import Segment, Word
 
 from app.config import CONFIG
+from tinyasr_diarize import ptbr
 from tinyasr_diarize.config import Config
 
 logger = logging.getLogger(__name__)
@@ -243,7 +244,9 @@ def _words(result, offset: float, duration: float) -> list[Word]:
 
 
 def _fetch(name: str, model_dir: Path) -> Path:
-    """Returns the directory of the ONNX model, downloading what is not cached."""
+    """Returns the directory of the ONNX model, downloading what is not cached or built into the image."""
+    if name == ptbr.NAME:
+        return ptbr.onnx_directory()
     folder = name.removesuffix(".tzf")
     directory = model_dir / f"onnx-{REVISION[:12]}" / folder
     for file, sha256 in MODELS[name].items():
@@ -320,7 +323,7 @@ def install(asr_model, config: Config):
 
     def load(name: str, language: str) -> Transcriber:
         nonlocal gpu_works
-        if name not in MODELS:
+        if name not in MODELS and name != ptbr.NAME:
             logger.info("The model %s has no ONNX conversion, so it runs on the CPU", name)
             return load_on_cpu(name, language)
         start = time.time()

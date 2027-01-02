@@ -24,7 +24,7 @@ COMPOSE_FILE = ROOT / "compose.yaml"
 # TEST_DEVICE=cuda runs the tests on the GPU numbered TEST_GPU_ID
 DEVICE = os.environ.get("TEST_DEVICE") or "cpu"
 GPU_ID = os.environ.get("TEST_GPU_ID") or "0"
-IMAGE = f"localhost/tinyasr-diarize:0.2.0-{DEVICE}"
+IMAGE = f"localhost/tinyasr-diarize:0.3.0-{DEVICE}"
 MEMORY_LIMIT = (6 if DEVICE == "cuda" else 4) * 1024**3  # the default
 PROJECT_PREFIX = "tinyasr-test-"
 RATE = 16000

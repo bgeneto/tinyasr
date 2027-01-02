@@ -1,6 +1,8 @@
 # tinyasr-service with speaker diarization, for the CPU (target cpu) or an NVIDIA GPU (target cuda, linux/amd64 only).
-# Nothing is downloaded at run time for diarization.
+# Nothing is downloaded at run time for diarization, nor for the Brazilian Portuguese model.
 ARG BASE_IMAGE=onerahmet/tinyasr-service:0.1.0@sha256:32e99c903966b3aa0967403609f143fb8e827e4d866a375e5dfebc775afcbb09
+# Where the files of the Brazilian Portuguese model are downloaded from, when the image is built
+ARG PTBR_URL=https://github.com/bgeneto/tinyasr/releases/download/pt-br-v1
 
 FROM ${BASE_IMAGE} AS pip
 RUN /usr/local/bin/python -m venv /tmp/pip
@@ -28,6 +30,20 @@ tar = tarfile.open('/tmp/segmentation.tar.bz2'); \
 [open('/models/' + new, 'wb').write(tar.extractfile('sherpa-onnx-pyannote-segmentation-3-0/' + old).read()) \
 for old, new in (('model.onnx', 'segmentation.onnx'), ('LICENSE', 'segmentation.LICENSE'))]" \
     && chmod -R u=rwX,go=rX /models
+
+# TinyASR adapted to Brazilian Portuguese: int8 for the CPU, which the GPU falls back to, and fp16 ONNX for the GPU
+FROM ${BASE_IMAGE} AS ptbr
+ARG PTBR_URL
+ADD --checksum=sha256:66d52d0338d83f235b84fc8a117f97cba69680ddad10574886b1f1285e1e828e \
+    ${PTBR_URL}/pt-br.tzf /opt/pt-br/pt-br.tzf
+RUN chmod -R u=rwX,go=rX /opt/pt-br
+
+FROM ${BASE_IMAGE} AS ptbr-onnx
+ARG PTBR_URL
+ADD --checksum=sha256:68a0a0776fc0011efe7da9def6852d6d0ebbfb308517e942dd29e567b48d8e7a \
+    ${PTBR_URL}/pt-br-onnx.tar /tmp/pt-br-onnx.tar
+RUN /usr/local/bin/python -c "import tarfile; tarfile.open('/tmp/pt-br-onnx.tar').extractall('/onnx', filter='data')" \
+    && chmod -R u=rwX,go=rX /onnx
 
 # NeMo-Speech.cpp, which runs the Nemotron diarization model
 FROM ${BASE_IMAGE} AS nemo-cpu-amd64
@@ -69,9 +85,11 @@ RUN /usr/local/bin/python -m compileall -q /source && chmod -R u=rwX,go=rX /sour
 FROM ${BASE_IMAGE} AS common
 COPY --from=deps /deps /app/.venv/lib/python3.12/site-packages
 COPY --from=models /models /opt/diarization/models
+COPY --from=ptbr /opt/pt-br /opt/pt-br
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "tinyasr_diarize"]
 
 FROM common AS cuda
+COPY --from=ptbr-onnx /onnx /opt/pt-br/onnx
 COPY --from=nemo-cuda /opt/cuda /opt/cuda
 COPY --from=nemo-cuda /opt/nemo /opt/nemo
 COPY --from=deps-cuda /opt/cuda /opt/cuda

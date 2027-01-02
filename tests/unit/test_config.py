@@ -5,6 +5,7 @@ from tinyasr_diarize.config import Config, load
 def test_defaults():
     assert load({}) == Config(
         device="cpu",
+        asr_pt_model="pt-br",
         gpu_batch_size=4,
         gpu_idle_timeout=0,
         enabled=True,
@@ -19,13 +20,14 @@ def test_defaults():
 def test_empty_means_default():
     names = ("ENABLED", "ENGINE", "THREADS", "THRESHOLD", "CONCURRENCY", "TIMEOUT")
     environ = {f"DIARIZATION_{name}": "  " for name in names}
-    environ |= dict.fromkeys(("DEVICE", "GPU_BATCH_SIZE", "GPU_IDLE_TIMEOUT"), "  ")
+    environ |= dict.fromkeys(("DEVICE", "ASR_PT_MODEL", "GPU_BATCH_SIZE", "GPU_IDLE_TIMEOUT"), "  ")
     assert load(environ) == Config()
 
 
 def test_values_are_read():
     environ = {
         "DEVICE": "cuda",
+        "ASR_PT_MODEL": "original",
         "GPU_BATCH_SIZE": "64",
         "GPU_IDLE_TIMEOUT": "300.5",
         "DIARIZATION_ENABLED": "False",
@@ -37,6 +39,7 @@ def test_values_are_read():
     }
     assert load(environ) == Config(
         device="cuda",
+        asr_pt_model="original",
         gpu_batch_size=64,
         gpu_idle_timeout=300.5,
         enabled=False,
@@ -53,6 +56,8 @@ def test_values_are_read():
     [
         ("DEVICE", "gpu"),
         ("DEVICE", "CUDA"),
+        ("ASR_PT_MODEL", "pt"),
+        ("ASR_PT_MODEL", "PT-BR"),
         ("GPU_BATCH_SIZE", "0"),
         ("GPU_BATCH_SIZE", "65"),
         ("GPU_BATCH_SIZE", "1.5"),

@@ -26,6 +26,13 @@ except ValueError as e:
     sys.exit(f"Error: {e}")
 if config.device == "cuda":
     check_gpu()
+if config.asr_pt_model == "pt-br":
+    from tinyasr_diarize import ptbr  # noqa: E402
+
+    try:
+        ptbr.install(config.device)
+    except FileNotFoundError as e:
+        sys.exit(f"Error: {e}")
 
 # Only now: importing upstream reads its settings and lists its models
 from app import service, webservice  # noqa: E402

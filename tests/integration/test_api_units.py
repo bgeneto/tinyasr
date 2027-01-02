@@ -27,7 +27,7 @@ def test_units_in_the_image(stack):  # the stack has built the image
             "--entrypoint", "/app/.venv/bin/python", IMAGE,
             "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir=/repo",
             "/repo/tests/unit/test_api.py", "/repo/tests/unit/test_engine.py", "/repo/tests/unit/test_gpu.py",
-            "/repo/tests/unit/test_worker.py",
+            "/repo/tests/unit/test_ptbr.py", "/repo/tests/unit/test_worker.py",
         ],
         check=False,
     )  # fmt: skip

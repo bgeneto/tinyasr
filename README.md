@@ -1,14 +1,16 @@
 # TinyASR speech-to-text with Docker Compose
 
 A private, OpenAI-compatible speech-to-text endpoint that runs on your own machine, on the CPU or an
-[NVIDIA GPU](#gpu), with optional [speaker diarization](#speaker-diarization) (who speaks when).
+[NVIDIA GPU](#gpu), with optional [speaker diarization](#speaker-diarization) (who speaks when). Portuguese is
+transcribed with a [model adapted to Brazilian Portuguese](#brazilian-portuguese).
 
 The server is [ahmetoner/tinyasr-service](https://github.com/ahmetoner/tinyasr-service), and the recognition engine
 is [TinyASR](https://github.com/dkaraush/tinyasr) by Telegram. This repository holds the deployment configuration and,
 in `diarization/`, the code that adds diarization and GPU support. The image is built locally from the published
 tinyasr-service image, pinned by digest, plus [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp),
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and the diarization models: 588 MB for the CPU and 3.47 GB for an
-NVIDIA GPU, against 379 MB for the published image. The first `docker compose up` builds it.
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), the diarization models and the Brazilian Portuguese model: 654 MB
+for the CPU and 3.67 GB for an NVIDIA GPU, against 379 MB for the published image. The first `docker compose up` builds
+it.
 
 ## Requirements
 
@@ -32,8 +34,8 @@ docker compose up -d --wait
 
 The second command fills the empty `API_KEY=` line with a random key. Compose refuses to start without one.
 
-The default configuration serves English and Portuguese on `http://127.0.0.1:9000`. To use other languages, set
-`ASR_LANGUAGES` in `.env` before starting.
+The default configuration serves English and [Brazilian Portuguese](#brazilian-portuguese) on `http://127.0.0.1:9000`.
+To use other languages, set `ASR_LANGUAGES` in `.env` before starting.
 
 The smoke test checks health, that a request without a key is rejected, and the model list. Give it an audio file to
 also transcribe it:
@@ -207,10 +209,38 @@ Open `http://127.0.0.1:9000/docs` in a browser and use **Authorize** to enter th
 `/openapi.json`. The full upstream documentation is at <https://ahmetoner.github.io/tinyasr-service>; it describes the
 image on its own, so some defaults differ from this repository and diarization is not covered.
 
+## Brazilian Portuguese
+
+For Portuguese, the service uses TinyASR's model for English, Spanish, Italian and Portuguese, trained further on
+Brazilian Portuguese. It is built into the image: the build downloads it from the
+[`pt-br-v1` release](https://github.com/bgeneto/tinyasr/releases/tag/pt-br-v1) and checks its SHA-256, int8 for the CPU
+and fp16 ONNX for the GPU. Only Portuguese uses it. The other languages keep TinyASR's own models, so enabling Spanish
+or Italian as well loads one model more than with the original.
+
+To use TinyASR's own model for Portuguese instead, as before, set this in `.env` and run `docker compose up -d --wait`:
+
+```text
+ASR_PT_MODEL=original
+```
+
+European Portuguese (pt-PT) was not a target and has not been evaluated.
+
+Change in word error rate compared with the original model (negative is better). The changes are relative, not
+percentage points, and were measured with the default beam size:
+
+| Brazilian Portuguese audio | CPU, int8 | GPU, fp16 |
+|----------------------------|-----------|-----------|
+| Interviews | −7.5% | −8.3% |
+| Podcasts | −7.9% | −8.3% |
+| Science lectures | −10.4% | −8.3% |
+| Read speech | −11.4% | −9.7% |
+
+The science lectures have no human transcripts; their reference was written by other speech models.
+
 ## GPU
 
-`DEVICE` selects where to compute: `cpu`, the default, or `cuda`, for an NVIDIA GPU. Each has its own image: 588 MB for
-`cpu` and 3.47 GB for `cuda`. The CUDA image is only built if you select it.
+`DEVICE` selects where to compute: `cpu`, the default, or `cuda`, for an NVIDIA GPU. Each has its own image: 654 MB for
+`cpu` and 3.67 GB for `cuda`. The CUDA image is only built if you select it.
 
 For `cuda`, the host needs:
 
@@ -253,9 +283,10 @@ If the GPU fails in the middle of a request, for example because its memory is f
 the CPU, and the log has a warning. The next request tries the GPU again. Only the first speech model must fit: if it
 cannot be loaded on the GPU, the service does not start.
 
-The model format depends on the device: the int4 model of TinyASR on the CPU, and fp16 ONNX models from
+The model format depends on the device: the int4 models of TinyASR on the CPU, and fp16 ONNX models from
 [istupakov/tinyasr-onnx](https://huggingface.co/istupakov/tinyasr-onnx) on the GPU. These are downloaded at startup or
-on first use, into the same volume.
+on first use, into the same volume. The [Brazilian Portuguese model](#brazilian-portuguese) is the exception: it is int8
+on the CPU and fp16 ONNX on the GPU, and comes in the image.
 
 ### GPU memory
 
@@ -293,6 +324,7 @@ Diarization runs in a process of its own and takes about 1.4 GB of GPU memory, o
 ### Transcription on the CPU and the GPU
 
 104 minutes of audio: Portuguese and English read speech from FLEURS, joined into long files, and three AMI meetings.
+Measured with TinyASR's own models, which for Portuguese means `ASR_PT_MODEL=original`.
 
 | Word error rate (lower is better) | CPU, int4 | GPU, fp16 |
 |-----------------------------------|-----------|-----------|
@@ -430,7 +462,8 @@ Settings are read from `.env`. After changing it, apply with `docker compose up 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `API_KEY` | required | Key that clients must send. |
-| `ASR_LANGUAGES` | `en,pt` | Comma-separated languages, downloaded at startup, and the candidates for detection. Set but empty enables all 73, each downloaded on first use. |
+| `ASR_LANGUAGES` | `en,pt` | Comma-separated languages, loaded at startup, and the candidates for detection. Models not in the image are downloaded then. Set but empty enables all 73, each loaded on first use. |
+| `ASR_PT_MODEL` | `pt-br` | Model for Portuguese: `pt-br`, [adapted to Brazilian Portuguese](#brazilian-portuguese), or `original`, TinyASR's own. |
 | `DEVICE` | `cpu` | Where to compute: `cpu`, or `cuda` for an NVIDIA [GPU](#gpu). |
 | `GPU_ID` | `0` | With `cuda`, the number or UUID of the GPU, as shown by `nvidia-smi -L`. |
 | `BIND_ADDRESS` | `127.0.0.1` | Host address the port is published on. |
@@ -567,6 +600,10 @@ docker compose logs -f tinyasr
 
 ### Upgrade
 
+From `localhost/tinyasr-diarize:0.2.0`, run `git pull` and `docker compose up -d --wait`, which builds the new image.
+Portuguese then uses the [Brazilian Portuguese model](#brazilian-portuguese); `ASR_PT_MODEL=original` keeps the earlier
+one. The old images can be removed with `docker image rm`.
+
 If you come from the service image `localhost/tinyasr-diarize:0.1.0`:
 
 - Rebuild and apply with `docker compose up -d --build --wait`.
@@ -677,7 +714,7 @@ TEST_DEVICE=cuda TEST_GPU_ID=1 scripts/test.sh   # on the GPU numbered 1
 ```
 
 The script needs Python 3.10 or newer. It installs the test dependencies and downloads public samples into
-`tests/.cache`. `tests/unit/test_api.py` and `tests/unit/test_gpu.py` need the server's own package, so they are
+`tests/.cache`. `tests/unit/test_api.py`, `test_gpu.py` and `test_ptbr.py` need the server's own package, so they are
 skipped among the unit tests and run inside the image by the integration tests. The tests on the GPU need several GB of
 its memory.
 
@@ -703,6 +740,12 @@ The files in this repository are [MIT licensed](LICENSE). What the image is buil
 licensed under Apache-2.0. The image also includes third-party components under their own licences, among them FFmpeg
 libraries (LGPL v3).
 
+The [Brazilian Portuguese model](#brazilian-portuguese) in the image has weights derived from TinyASR's, modified by
+further training, and is licensed under Apache-2.0 like them. It was trained on data under CC0, CC BY and MIT:
+YODAS-Granary, Common Voice 22, FLEURS, CETUC, LapsBM, Multilingual LibriSpeech, CML-TTS, and the Brazilian Federal
+Constitution and Consumer Protection Code. Its ONNX conversion was made with the exporter of
+[onnx-asr](https://github.com/istupakov/onnx-asr), which is MIT licensed.
+
 Diarization adds:
 
 - [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp): Apache-2.0.
@@ -719,5 +762,5 @@ The image for `cuda` also includes:
 - NVIDIA CUDA libraries, under NVIDIA's own licence terms. The texts are in `/opt/cuda/licenses` in the image, and those
   that come with NeMo-Speech.cpp in `/opt/nemo/share/licenses`.
 
-The [ONNX speech models](https://huggingface.co/istupakov/tinyasr-onnx) are not part of the image: they are downloaded
-at run time. Their model card states GPL-3.0.
+The other [ONNX speech models](https://huggingface.co/istupakov/tinyasr-onnx) are not part of the image: they are
+downloaded at run time. Their model card states GPL-3.0.
