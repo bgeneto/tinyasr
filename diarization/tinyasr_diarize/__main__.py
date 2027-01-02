@@ -15,7 +15,7 @@ def check_gpu():
         usable = False
     if not usable:
         sys.exit(
-            "Error: DEVICE=cuda, but no NVIDIA GPU is usable: check the driver, the NVIDIA Container Toolkit and GPU_ID"
+            "Error: DEVICE=gpu, but no NVIDIA GPU is usable: check the driver, the NVIDIA Container Toolkit and GPU_ID"
             " (see nvidia-smi -L), or set DEVICE=cpu"
         )
 
@@ -24,7 +24,7 @@ try:
     config = load()
 except ValueError as e:
     sys.exit(f"Error: {e}")
-if config.device == "cuda":
+if config.device == "gpu":
     check_gpu()
 if config.asr_pt_model == "pt-br":
     from tinyasr_diarize import ptbr  # noqa: E402
@@ -40,7 +40,7 @@ from app import service, webservice  # noqa: E402
 from tinyasr_diarize import api  # noqa: E402
 
 logging.getLogger("tinyasr_diarize").info("Device: %s", config.device)
-if config.device == "cuda":
+if config.device == "gpu":
     from tinyasr_diarize import gpu  # noqa: E402
 
     gpu.install(service.asr_model, config)

@@ -198,7 +198,7 @@ class TestRecording:
 
     def test_memory(self, settings, result):
         check(result.restarts == 0, f"the container restarted {result.restarts} times")
-        limit = settings["max_memory_mb"] + (CUDA_MEMORY_MB if DEVICE == "cuda" else 0)
+        limit = settings["max_memory_mb"] + (CUDA_MEMORY_MB if DEVICE == "gpu" else 0)
         check(result.peak_mb <= limit, f"peak memory {result.peak_mb:.0f} MiB of {limit} MiB")
 
     def test_health_stays_responsive(self, result):

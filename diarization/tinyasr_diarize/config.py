@@ -21,6 +21,10 @@ def _flag(value: str) -> bool:
     return {"true": True, "false": False}[value.lower()]
 
 
+def _device(value: str) -> str:
+    return "gpu" if value == "cuda" else value  # its name before
+
+
 def load(environ: Mapping[str, str] = os.environ) -> Config:
     """
     Reads DEVICE, ASR_PT_MODEL and the GPU_* and DIARIZATION_* variables; unset or empty means the default, anything
@@ -40,7 +44,7 @@ def load(environ: Mapping[str, str] = os.environ) -> Config:
         raise ValueError(f"Invalid {name} {value!r}: expected {expected}")
 
     return Config(
-        device=read("DEVICE", str, {"cpu", "cuda"}.__contains__, "cpu or cuda"),
+        device=read("DEVICE", _device, {"cpu", "gpu"}.__contains__, "cpu or gpu"),
         asr_pt_model=read("ASR_PT_MODEL", str, {"pt-br", "original"}.__contains__, "pt-br or original"),
         gpu_batch_size=read("GPU_BATCH_SIZE", int, lambda n: 1 <= n <= 64, "an integer from 1 to 64"),
         gpu_idle_timeout=read("GPU_IDLE_TIMEOUT", float, lambda x: 0 <= x <= 86400, "seconds from 0 to 86400"),

@@ -44,7 +44,7 @@ def test_the_built_in_file_is_used_instead_of_a_download(directory, tmp_path):
         assert module.fetch_model("en-es-it-pt.tzf", cache) == cache / "en-es-it-pt.tzf"
 
 
-@pytest.mark.parametrize("device, file", [("cpu", "pt-br.tzf"), ("cuda", "pt-br.tzf"), ("cuda", "onnx/tokens.json")])
+@pytest.mark.parametrize("device, file", [("cpu", "pt-br.tzf"), ("gpu", "pt-br.tzf"), ("gpu", "onnx/tokens.json")])
 def test_a_missing_file_is_refused_and_nothing_changes(directory, device, file):
     (directory / file).unlink()
     before = dict(models.MODEL_FILES)
@@ -62,8 +62,8 @@ def test_the_gpu_runs_it_from_the_built_in_directory(directory, monkeypatch, tmp
     loaded = []
     monkeypatch.setattr(gpu, "fetch", lambda *args: pytest.fail("nothing to download"))
     monkeypatch.setattr(gpu, "_load_model", loaded.append)
-    ptbr.install("cuda")
+    ptbr.install("gpu")
     asr_model = SimpleNamespace(_load=lambda name, language: "on the CPU")
-    gpu.install(asr_model, Config(device="cuda"))
+    gpu.install(asr_model, Config(device="gpu"))
     assert isinstance(asr_model._load("pt-br.tzf", "pt"), gpu.GpuTranscriber)
     assert loaded == [directory / "onnx"]

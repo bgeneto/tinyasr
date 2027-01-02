@@ -21,7 +21,7 @@ services:
       - models:/cache
 
   tinyasr:
-    # What depends on the device: the memory limit and, for cuda, the GPU numbered GPU_ID.
+    # What depends on the device: the memory limit and, for gpu, the GPU numbered GPU_ID.
     extends:
       file: compose/${DEVICE:-cpu}.yaml
       service: tinyasr

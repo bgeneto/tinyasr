@@ -39,7 +39,7 @@ class FakeNemo:
         return b"out of memory"
 
 
-@pytest.mark.parametrize("device, gpu", [("cpu", -1), ("cuda", 0)])
+@pytest.mark.parametrize("device, gpu", [("cpu", -1), ("gpu", 0)])
 def test_nemotron_configures_the_model_and_streams_the_audio(device, gpu):
     library = FakeNemo()
     assert worker.nemotron(library, DATA, device) == []
@@ -90,7 +90,7 @@ class Library:
         return getattr(self, name)
 
 
-@pytest.mark.parametrize("device, visible", [("cpu", ""), ("cuda", "0")])
+@pytest.mark.parametrize("device, visible", [("cpu", ""), ("gpu", "0")])
 def test_the_environment_is_set_before_the_library_is_loaded(monkeypatch, device, visible):
     monkeypatch.setenv("OMP_THREAD_LIMIT", "99")
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
@@ -106,7 +106,7 @@ def test_a_library_that_cannot_be_loaded_ends_the_process_with_the_reason(monkey
     monkeypatch.setenv("OMP_THREAD_LIMIT", "99")
     monkeypatch.setattr(ctypes, "CDLL", fail)
     with pytest.raises(SystemExit) as error:
-        worker.load_nemo(2, "cuda")
+        worker.load_nemo(2, "gpu")
     assert error.value.code == "Could not load the NeMo library: libcuda.so.1: cannot open shared object file"
 
 
@@ -150,7 +150,7 @@ worker.diarize = diarize
     assert b"native noise" in result.stderr and b"noise at exit" in result.stderr
 
 
-@pytest.mark.parametrize("wrong", ["--engine=other", "--device=gpu"])
+@pytest.mark.parametrize("wrong", ["--engine=other", "--device=nvidia"])
 def test_main_rejects_unknown_values(wrong):
     result = run_main(*ARGS, wrong)
     assert result.returncode == 2

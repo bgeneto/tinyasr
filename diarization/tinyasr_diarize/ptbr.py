@@ -24,7 +24,7 @@ def install(device: str):
     upstream's "app" is imported, which lists the models.
     """
     files = [DIRECTORY / NAME]
-    if device == "cuda":
+    if device == "gpu":
         files += [onnx_directory() / file for file in ONNX_FILES]
     if missing := [str(file) for file in files if not file.is_file()]:
         raise FileNotFoundError(

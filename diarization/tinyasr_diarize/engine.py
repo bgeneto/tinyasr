@@ -84,7 +84,7 @@ class Diarizer:
         except DiarizationTimeout:
             raise
         except DiarizationError:
-            if (engine, self._device) != ("nemotron", "cuda"):
+            if (engine, self._device) != ("nemotron", "gpu"):
                 raise
             # Typically the GPU is out of memory
             logger.warning("Diarization on the GPU failed; repeating it on the CPU")

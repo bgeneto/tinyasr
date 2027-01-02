@@ -1,4 +1,4 @@
-"""DEVICE and GPU_ID. The tests that need a GPU run with TEST_DEVICE=cuda."""
+"""DEVICE and GPU_ID. The tests that need a GPU run with TEST_DEVICE=gpu."""
 
 import json
 import re
@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from harness import DEVICE, GPU_ID, IMAGE, PROJECT_PREFIX, compose_command, ok, repeated_wav, run, transcribe
 
-needs_gpu = pytest.mark.skipif(DEVICE != "cuda", reason="needs TEST_DEVICE=cuda")
+needs_gpu = pytest.mark.skipif(DEVICE != "gpu", reason="needs TEST_DEVICE=gpu")
 UUID = "GPU-00000000-0000-0000-0000-000000000000"
 
 
@@ -24,9 +24,10 @@ def compose_config(tmp_path, **settings):
         ({}, "cpu", None),
         ({"DEVICE": "", "GPU_ID": "1"}, "cpu", None),
         ({"DEVICE": "cpu", "GPU_ID": "1"}, "cpu", None),
-        ({"DEVICE": "cuda"}, "cuda", ["0"]),
-        ({"DEVICE": "cuda", "GPU_ID": "2"}, "cuda", ["2"]),
-        ({"DEVICE": "cuda", "GPU_ID": UUID}, "cuda", [UUID]),
+        ({"DEVICE": "gpu"}, "gpu", ["0"]),
+        ({"DEVICE": "gpu", "GPU_ID": "2"}, "gpu", ["2"]),
+        ({"DEVICE": "gpu", "GPU_ID": UUID}, "gpu", [UUID]),
+        ({"DEVICE": "cuda", "GPU_ID": "2"}, "cuda", ["2"]),  # the earlier name
     ],
 )
 def test_device_selects_image_and_gpu(tmp_path, settings, device, gpus):
@@ -44,10 +45,11 @@ def test_device_selects_image_and_gpu(tmp_path, settings, device, gpus):
     "settings, gigabytes",
     [
         ({}, 4),
+        ({"DEVICE": "gpu"}, 6),
+        ({"DEVICE": "gpu", "MEMORY_LIMIT": ""}, 6),
         ({"DEVICE": "cuda"}, 6),
-        ({"DEVICE": "cuda", "MEMORY_LIMIT": ""}, 6),
         ({"MEMORY_LIMIT": "3g"}, 3),
-        ({"DEVICE": "cuda", "MEMORY_LIMIT": "8g"}, 8),
+        ({"DEVICE": "gpu", "MEMORY_LIMIT": "8g"}, 8),
     ],
 )
 def test_memory_limit_depends_on_the_device(tmp_path, settings, gigabytes):
@@ -58,8 +60,8 @@ def test_memory_limit_depends_on_the_device(tmp_path, settings, gigabytes):
 
 
 def test_unknown_device_is_refused(tmp_path):
-    result = compose_config(tmp_path, DEVICE="gpu")
-    assert result.returncode and "gpu.yaml" in result.stderr.decode()
+    result = compose_config(tmp_path, DEVICE="nvidia")
+    assert result.returncode and "nvidia.yaml" in result.stderr.decode()
 
 
 def gpu_memory(stack) -> int:

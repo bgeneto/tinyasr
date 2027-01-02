@@ -1,4 +1,4 @@
-# tinyasr-service with speaker diarization, for the CPU (target cpu) or an NVIDIA GPU (target cuda, linux/amd64 only).
+# tinyasr-service with speaker diarization, for the CPU (target cpu) or an NVIDIA GPU (target gpu, linux/amd64 only).
 # Nothing is downloaded at run time for diarization, nor for the Brazilian Portuguese model.
 ARG BASE_IMAGE=onerahmet/tinyasr-service:0.1.0@sha256:32e99c903966b3aa0967403609f143fb8e827e4d866a375e5dfebc775afcbb09
 # Where the files of the Brazilian Portuguese model are downloaded from, when the image is built
@@ -88,14 +88,17 @@ COPY --from=models /models /opt/diarization/models
 COPY --from=ptbr /opt/pt-br /opt/pt-br
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "tinyasr_diarize"]
 
-FROM common AS cuda
+FROM common AS gpu
 COPY --from=ptbr-onnx /onnx /opt/pt-br/onnx
 COPY --from=nemo-cuda /opt/cuda /opt/cuda
 COPY --from=nemo-cuda /opt/nemo /opt/nemo
 COPY --from=deps-cuda /opt/cuda /opt/cuda
 COPY --from=deps-cuda /deps /app/.venv/lib/python3.12/site-packages
-ENV DEVICE=cuda LD_LIBRARY_PATH=/opt/cuda/lib
+ENV DEVICE=gpu LD_LIBRARY_PATH=/opt/cuda/lib
 COPY --from=source /source /app
+
+# For a .env with DEVICE=cuda, as it was called before
+FROM gpu AS cuda
 
 FROM common AS cpu
 COPY --from=nemo-cpu /opt/nemo /opt/nemo

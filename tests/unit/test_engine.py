@@ -79,9 +79,9 @@ def test_passes_audio_and_settings_and_returns_turns(make):
 
 @pytest.mark.parametrize("engine", ["nemotron", "sherpa"])
 def test_equal_min_and_max_is_an_exact_count_from_sherpa(make, engine):
-    assert len(make(engine=engine, device="cuda").diarize(AUDIO, 3, 3)) == 3
+    assert len(make(engine=engine, device="gpu").diarize(AUDIO, 3, 3)) == 3
     assert clusters(make) == [3]
-    assert used(make) == [("sherpa", "cuda")]
+    assert used(make) == [("sherpa", "gpu")]
 
 
 @pytest.mark.parametrize(
@@ -97,7 +97,7 @@ def test_equal_min_and_max_is_an_exact_count_from_sherpa(make, engine):
         (6, None, 1, [-1, 1]),
     ],
 )
-@pytest.mark.parametrize("engine, device", [("nemotron", "cpu"), ("nemotron", "cuda"), ("sherpa", "cpu")])
+@pytest.mark.parametrize("engine, device", [("nemotron", "cpu"), ("nemotron", "gpu"), ("sherpa", "cpu")])
 def test_runs_again_only_if_the_count_is_out_of_range(make, engine, device, found, low, high, expected):
     turns = make(engine=engine, device=device, counts={"-1": found}).diarize(AUDIO, low, high)
     assert clusters(make) == expected
@@ -112,25 +112,25 @@ def test_no_turns_are_not_retried(make):
 
 
 def test_a_failed_gpu_run_is_repeated_on_the_cpu(make, caplog):
-    assert len(make(device="cuda", broken=["nemotron cuda"], counts={"-1": 2}).diarize(AUDIO)) == 2
-    assert used(make) == [("nemotron", "cuda"), ("nemotron", "cpu")]
+    assert len(make(device="gpu", broken=["nemotron gpu"], counts={"-1": 2}).diarize(AUDIO)) == 2
+    assert used(make) == [("nemotron", "gpu"), ("nemotron", "cpu")]
     assert ("WARNING", "Diarization on the GPU failed; repeating it on the CPU") in [
         (record.levelname, record.getMessage()) for record in caplog.records
     ]
 
 
 def test_the_cpu_repeat_can_be_followed_by_a_forced_run(make):
-    assert len(make(device="cuda", broken=["nemotron cuda"], counts={"-1": 1}).diarize(AUDIO, 2, 4)) == 2
-    assert used(make) == [("nemotron", "cuda"), ("nemotron", "cpu"), ("sherpa", "cuda")]
+    assert len(make(device="gpu", broken=["nemotron gpu"], counts={"-1": 1}).diarize(AUDIO, 2, 4)) == 2
+    assert used(make) == [("nemotron", "gpu"), ("nemotron", "cpu"), ("sherpa", "gpu")]
 
 
 def test_the_cpu_repeat_happens_only_once(make):
     with pytest.raises(DiarizationError):
-        make(device="cuda", mode="crash").diarize(AUDIO)
-    assert used(make) == [("nemotron", "cuda"), ("nemotron", "cpu")]
+        make(device="gpu", mode="crash").diarize(AUDIO)
+    assert used(make) == [("nemotron", "gpu"), ("nemotron", "cpu")]
 
 
-@pytest.mark.parametrize("engine, device", [("nemotron", "cpu"), ("sherpa", "cpu"), ("sherpa", "cuda")])
+@pytest.mark.parametrize("engine, device", [("nemotron", "cpu"), ("sherpa", "cpu"), ("sherpa", "gpu")])
 def test_other_failures_are_not_repeated(make, engine, device):
     with pytest.raises(DiarizationError):
         make(engine=engine, device=device, mode="crash").diarize(AUDIO)
@@ -139,19 +139,19 @@ def test_other_failures_are_not_repeated(make, engine, device):
 
 def test_no_cpu_repeat_after_a_timeout(make, caplog):
     with pytest.raises(DiarizationTimeout):
-        make(device="cuda", timeout=1, sleep=30).diarize(AUDIO)
+        make(device="gpu", timeout=1, sleep=30).diarize(AUDIO)
     assert "repeating" not in caplog.text
 
 
 def test_no_cpu_repeat_after_a_cancellation(make, caplog):
     with pytest.raises(DiarizationCancelled):
-        make(device="cuda", sleep=30).diarize(AUDIO, cancel=cancel_after(1))
+        make(device="gpu", sleep=30).diarize(AUDIO, cancel=cancel_after(1))
     assert "repeating" not in caplog.text
 
 
 def test_the_cpu_repeat_shares_the_time_limit(make):
     with pytest.raises(DiarizationTimeout):
-        make(device="cuda", timeout=1.5, sleep=1, broken=["nemotron cuda"]).diarize(AUDIO)
+        make(device="gpu", timeout=1.5, sleep=1, broken=["nemotron gpu"]).diarize(AUDIO)
 
 
 def test_empty_audio_needs_no_worker(make):

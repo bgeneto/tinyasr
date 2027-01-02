@@ -47,7 +47,7 @@ also transcribe it:
 To use an NVIDIA GPU, after checking what [the host needs](#gpu):
 
 ```bash
-sed -i.bak 's/^DEVICE=cpu$/DEVICE=cuda/' .env && rm .env.bak
+sed -i.bak 's/^DEVICE=cpu$/DEVICE=gpu/' .env && rm .env.bak
 docker compose up -d --build --wait
 ```
 
@@ -239,10 +239,10 @@ The science lectures have no human transcripts; their reference was written by o
 
 ## GPU
 
-`DEVICE` selects where to compute: `cpu`, the default, or `cuda`, for an NVIDIA GPU. Each has its own image: 654 MB for
-`cpu` and 3.67 GB for `cuda`. The CUDA image is only built if you select it.
+`DEVICE` selects where to compute: `cpu`, the default, or `gpu`, for an NVIDIA GPU. Each has its own image: 654 MB for
+`cpu` and 3.67 GB for `gpu`. The CUDA image is only built if you select it.
 
-For `cuda`, the host needs:
+For `gpu`, the host needs:
 
 - An amd64 processor
 - The NVIDIA driver, able to run CUDA 12
@@ -251,7 +251,7 @@ For `cuda`, the host needs:
 No CUDA installation is needed on the host. Set these in `.env`:
 
 ```text
-DEVICE=cuda
+DEVICE=gpu
 GPU_ID=0
 ```
 
@@ -263,13 +263,13 @@ docker compose up -d --build --wait
 ```
 
 If `GPU_ID` names no GPU, Docker refuses to start the container. Without a usable GPU, the service exits with an error
-that starts with `Error: DEVICE=cuda, but no NVIDIA GPU is usable`. It does not silently run on the CPU.
+that starts with `Error: DEVICE=gpu, but no NVIDIA GPU is usable`. It does not silently run on the CPU.
 
 CUDA has been measured on an RTX 3090 under WSL2 only.
 
 ### What runs on the GPU
 
-With `DEVICE=cuda`, one service uses both the GPU and the CPU:
+With `DEVICE=gpu`, one service uses both the GPU and the CPU:
 
 | Work | Runs on |
 |------|---------|
@@ -313,7 +313,7 @@ For a GPU with 16 GB or more, these are good settings. The memory is there for o
 idle:
 
 ```text
-DEVICE=cuda
+DEVICE=gpu
 GPU_ID=0
 GPU_BATCH_SIZE=8
 GPU_IDLE_TIMEOUT=60
@@ -382,7 +382,7 @@ A shortened, invented response:
   - Equal values force that number, and `sherpa` diarizes directly.
   - With other limits, the chosen engine estimates the number. Only if it is outside the limits does `sherpa` diarize
     again, which takes correspondingly longer.
-- With `nemotron`, forcing the number therefore takes much more time, also with `DEVICE=cuda`.
+- With `nemotron`, forcing the number therefore takes much more time, also with `DEVICE=gpu`.
 - With `stream=true`, the events are one `transcript.text.segment` per segment, then `transcript.text.done`; there are
   no `transcript.text.delta` events.
 - Without streaming, no response bytes arrive until diarization ends, so clients and proxies need long timeouts.
@@ -464,13 +464,13 @@ Settings are read from `.env`. After changing it, apply with `docker compose up 
 | `API_KEY` | required | Key that clients must send. |
 | `ASR_LANGUAGES` | `en,pt` | Comma-separated languages, loaded at startup, and the candidates for detection. Models not in the image are downloaded then. Set but empty enables all 73, each loaded on first use. |
 | `ASR_PT_MODEL` | `pt-br` | Model for Portuguese: `pt-br`, [adapted to Brazilian Portuguese](#brazilian-portuguese), or `original`, TinyASR's own. |
-| `DEVICE` | `cpu` | Where to compute: `cpu`, or `cuda` for an NVIDIA [GPU](#gpu). |
-| `GPU_ID` | `0` | With `cuda`, the number or UUID of the GPU, as shown by `nvidia-smi -L`. |
+| `DEVICE` | `cpu` | Where to compute: `cpu`, or `gpu` for an NVIDIA [GPU](#gpu). |
+| `GPU_ID` | `0` | With `gpu`, the number or UUID of the GPU, as shown by `nvidia-smi -L`. |
 | `BIND_ADDRESS` | `127.0.0.1` | Host address the port is published on. |
 | `HOST_PORT` | `9000` | Published port. |
 | `MAX_UPLOAD_SIZE_MB` | `100` | Largest accepted upload; `0` removes the limit. |
 | `MAX_PENDING_REQUESTS` | `4` | Transcription and detection requests handled at once; more get `503`. `0` removes the limit. |
-| `MEMORY_LIMIT` | empty | Container memory limit, without swap. Empty means `4g` with `DEVICE=cpu` and `6g` with `cuda`. See [Sizing](#sizing). |
+| `MEMORY_LIMIT` | empty | Container memory limit, without swap. Empty means `4g` with `DEVICE=cpu` and `6g` with `gpu`. See [Sizing](#sizing). |
 | `TMP_SIZE` | `1g` | Size of the in-memory `/tmp` that holds uploads. |
 | `ASR_CPU_THREADS` | empty | CPU threads per model. Empty means the number of cores, at most 4. |
 | `ASR_BEAM_SIZE` | `1` | Beam width. Higher values are slower, run on the CPU and can drop speech; see [Limitations](#limitations). |
@@ -604,6 +604,8 @@ From `localhost/tinyasr-diarize:0.2.0`, run `git pull` and `docker compose up -d
 Portuguese then uses the [Brazilian Portuguese model](#brazilian-portuguese); `ASR_PT_MODEL=original` keeps the earlier
 one. The old images can be removed with `docker image rm`.
 
+`DEVICE=gpu` was called `DEVICE=cuda`, which still works.
+
 If you come from the service image `localhost/tinyasr-diarize:0.1.0`:
 
 - Rebuild and apply with `docker compose up -d --build --wait`.
@@ -644,7 +646,7 @@ you need, the service restarts and transcribes without a network. With `ASR_LANG
 used are available offline. The diarization models are part of the image, so diarization works offline too. Building
 the image needs a network.
 
-The GPU's speech models are other files than the CPU's, so after setting `DEVICE=cuda`, start once while online. That
+The GPU's speech models are other files than the CPU's, so after setting `DEVICE=gpu`, start once while online. That
 downloads the CPU's models too, for the requests that run [on the CPU](#what-runs-on-the-gpu).
 
 ### Removing and backup
@@ -676,7 +678,7 @@ The volume needs no backup, because the models can be downloaded again. `.env` h
 | Compose refuses to start and names `API_KEY` | `.env` is missing or `API_KEY` is empty. See [Quick start](#quick-start). |
 | Container keeps restarting | Read `docker compose logs tinyasr`. `Failed to load the models` usually means the download failed: check network and DNS access to Hugging Face, or set `HF_ENDPOINT`. A misspelled language or log level, or an invalid `GPU_*` or `DIARIZATION_*` value, also stops startup. |
 | Docker does not start the container and reports `could not select device driver "nvidia"`, an unknown `nvidia` runtime or `unknown device` | The NVIDIA Container Toolkit is missing or not set up in Docker, or `GPU_ID` names no GPU: compare it with `nvidia-smi -L`. |
-| The log says `Error: DEVICE=cuda, but no NVIDIA GPU is usable` | Check the NVIDIA driver, the NVIDIA Container Toolkit and `GPU_ID`, or set `DEVICE=cpu`. |
+| The log says `Error: DEVICE=gpu, but no NVIDIA GPU is usable` | Check the NVIDIA driver, the NVIDIA Container Toolkit and `GPU_ID`, or set `DEVICE=cpu`. |
 | The GPU's memory is full | Requests are finished on the CPU, more slowly, with a warning in the log. At startup, the first speech model must fit, or the service stops. Stop other programs that use the GPU, lower `GPU_BATCH_SIZE`, or set `GPU_IDLE_TIMEOUT`. |
 | Requests are cut off and the container restarts | Possibly an out-of-memory kill. Check with `docker events --since 1h --until 0s --filter event=oom`; then see [Sizing](#sizing). |
 | Passages are missing from the transcript | Set `ASR_BEAM_SIZE=1`. |
@@ -709,8 +711,8 @@ The volume needs no backup, because the models can be downloaded again. `.env` h
 scripts/test.sh                                  # everything
 scripts/test.sh tests/unit                       # unit tests only, without Docker
 scripts/test.sh -m "not slow"                    # leaves out the slow tests
-TEST_DEVICE=cuda scripts/test.sh                 # everything, on the GPU
-TEST_DEVICE=cuda TEST_GPU_ID=1 scripts/test.sh   # on the GPU numbered 1
+TEST_DEVICE=gpu scripts/test.sh                 # everything, on the GPU
+TEST_DEVICE=gpu TEST_GPU_ID=1 scripts/test.sh   # on the GPU numbered 1
 ```
 
 The script needs Python 3.10 or newer. It installs the test dependencies and downloads public samples into
@@ -755,7 +757,7 @@ Diarization adds:
 - The WeSpeaker ResNet34-LM speaker embedding model: CC-BY-4.0. Attribution:
   [WeSpeaker](https://github.com/wenet-e2e/wespeaker), trained on VoxCeleb.
 
-The image for `cuda` also includes:
+The image for `gpu` also includes:
 
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): MIT.
 - [onnx-asr](https://github.com/istupakov/onnx-asr): MIT.

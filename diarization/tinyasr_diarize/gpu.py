@@ -1,7 +1,7 @@
 """
 TinyASR on an NVIDIA GPU: ONNX Runtime runs the models that have an ONNX conversion, the others stay on the CPU.
 
-Only imported with DEVICE=cuda. onnx_asr and onnxruntime are imported where they are needed, so that the unit tests
+Only imported with DEVICE=gpu. onnx_asr and onnxruntime are imported where they are needed, so that the unit tests
 also run in the CPU image, which has neither.
 """
 

@@ -23,7 +23,7 @@ from harness import (
 )
 
 MB = 1024 * 1024
-GPU_OPTIONS = ["--gpus", f"device={GPU_ID}"] if DEVICE == "cuda" else []
+GPU_OPTIONS = ["--gpus", f"device={GPU_ID}"] if DEVICE == "gpu" else []
 
 
 def speech(sample, seconds: float) -> bytes:

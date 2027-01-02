@@ -319,7 +319,7 @@ def test_install_replaces_the_loader_for_supported_models(create, caplog):
     create(Recording())  # for its fakes
     loaded = []
     asr_model = SimpleNamespace(_load=lambda name, language: loaded.append((name, language)) or "on the CPU")
-    gpu.install(asr_model, Config(device="cuda", gpu_batch_size=5))
+    gpu.install(asr_model, Config(device="gpu", gpu_batch_size=5))
     with caplog.at_level(logging.INFO, logger=gpu.logger.name):
         transcriber = asr_model._load("en-es-it-pt.tzf", "pt")
         assert asr_model._load("he.tzf", "he") == "on the CPU"
@@ -347,7 +347,7 @@ def test_a_model_that_does_not_fit_is_loaded_later(create, cpu, monkeypatch, cap
         raise RuntimeError("CUDA out of memory")
 
     asr_model = SimpleNamespace(_load=None)
-    gpu.install(asr_model, Config(device="cuda"))
+    gpu.install(asr_model, Config(device="gpu"))
     monkeypatch.setattr(gpu, "_load_model", fail)
     with pytest.raises(RuntimeError, match="out of memory"):  # the first model shows whether the GPU works at all
         asr_model._load("en-ru-uk.tzf", "en")
@@ -365,7 +365,7 @@ def test_a_model_that_does_not_fit_is_loaded_later(create, cpu, monkeypatch, cap
     assert lines(transcriber.stream(recording.audio, "en")) == ["hello there."] and len(calls) == 1
 
 
-def test_cuda_without_a_gpu_is_refused():
+def test_gpu_without_a_gpu_is_refused():
     try:
         ctypes.CDLL("libcuda.so.1")
         pytest.skip("there is an NVIDIA driver here")
@@ -373,7 +373,7 @@ def test_cuda_without_a_gpu_is_refused():
         pass
     result = subprocess.run(
         [sys.executable, "-m", "tinyasr_diarize"],
-        env=os.environ | {"DEVICE": "cuda"}, capture_output=True, text=True, timeout=30,
+        env=os.environ | {"DEVICE": "gpu"}, capture_output=True, text=True, timeout=30,
     )  # fmt: skip
     assert result.returncode == 1
-    assert result.stderr.startswith("Error: DEVICE=cuda") and len(result.stderr.splitlines()) == 1
+    assert result.stderr.startswith("Error: DEVICE=gpu") and len(result.stderr.splitlines()) == 1

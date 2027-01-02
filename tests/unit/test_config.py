@@ -24,9 +24,13 @@ def test_empty_means_default():
     assert load(environ) == Config()
 
 
+def test_the_earlier_name_of_the_gpu_device_still_works():
+    assert load({"DEVICE": "cuda"}).device == "gpu"
+
+
 def test_values_are_read():
     environ = {
-        "DEVICE": "cuda",
+        "DEVICE": "gpu",
         "ASR_PT_MODEL": "original",
         "GPU_BATCH_SIZE": "64",
         "GPU_IDLE_TIMEOUT": "300.5",
@@ -38,7 +42,7 @@ def test_values_are_read():
         "DIARIZATION_TIMEOUT": "60",
     }
     assert load(environ) == Config(
-        device="cuda",
+        device="gpu",
         asr_pt_model="original",
         gpu_batch_size=64,
         gpu_idle_timeout=300.5,
@@ -54,8 +58,8 @@ def test_values_are_read():
 @pytest.mark.parametrize(
     "name, value",
     [
-        ("DEVICE", "gpu"),
-        ("DEVICE", "CUDA"),
+        ("DEVICE", "nvidia"),
+        ("DEVICE", "GPU"),
         ("ASR_PT_MODEL", "pt"),
         ("ASR_PT_MODEL", "PT-BR"),
         ("GPU_BATCH_SIZE", "0"),

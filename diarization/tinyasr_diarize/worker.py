@@ -79,7 +79,7 @@ def nemotron(library, data: bytes, device: str) -> Turns:
     config = ModelConfig(
         size=ctypes.sizeof(ModelConfig),
         model_path=os.fsencode(MODEL_DIR / "nemotron.gguf"),
-        gpu=0 if device == "cuda" else -1,
+        gpu=0 if device == "gpu" else -1,
         preset=b"v3-offline",
         left_context_frames=-1,  # the preset's; 0 would be a value of its own
     )
@@ -132,7 +132,7 @@ def diarize(data: bytes, engine: str, device: str, num_clusters: int, threshold:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", choices=("nemotron", "sherpa"), required=True)
-    parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
+    parser.add_argument("--device", choices=("cpu", "gpu"), required=True)
     parser.add_argument("--num-clusters", type=int, default=-1, help="Number of speakers; -1 to use the threshold")
     parser.add_argument("--threshold", type=float, required=True)
     parser.add_argument("--threads", type=int, required=True)
